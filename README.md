@@ -73,8 +73,12 @@ can change shape between runs. What it asserts, all of it things a stranger woul
 
 **Recorded wall time.** 27 checks, green. On the development machine (Windows, Chrome headless) the
 run takes **23 s** with a warm build and **48 s** when `wrangler dev` boots cold. In Actions the job
-has a 12-minute timeout and each run writes its own wall time into the job summary, so the number is
-read from the latest run rather than asserted here.
+has an 18-minute timeout and each run writes its own wall time into the job summary, so the number is
+read from the latest run rather than asserted here. The browser there is the runner image's own
+Google Chrome: installing Playwright's chromium with its apt dependencies took ten minutes on this
+runner once, which is not a trade a gate that must fit a timeout can make. The cost is that the
+browser build follows `ubuntu-latest` rather than this repository's lockfile, so a browser-specific
+failure is checked by hand with `CHROME=/path/to/chrome npm run test:gate`.
 
 **What the fixtures do not cover, and where it is covered instead.** A successful TLS 1.3 handshake
 with a *trusted* chain, and a third party's own quirks (a real `content-type`, a real redirect, a real

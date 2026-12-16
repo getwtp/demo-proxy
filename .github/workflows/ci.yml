@@ -55,33 +55,31 @@ jobs:
 
   browser-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      # The browser is pinned by playwright's version in package-lock.json, so
-      # the cache key moves only when that pin does.
-      - name: cache the pinned browser
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npm ci
-      - name: install the pinned chromium
-        run: npx playwright install --with-deps chromium
       - run: node build.mjs
+      # The browser is the runner image's own Google Chrome: installing
+      # Playwright's chromium with its apt dependencies took ten minutes on this
+      # runner, which is a poor trade for a gate that has to fit a timeout. The
+      # cost is that the browser build drifts with ubuntu-latest rather than with
+      # our lockfile; the gate says so in the README, and the sweep can use any
+      # browser (set CHROME) when a version matters.
       - name: the browser gate, against origins this job serves itself
+        env:
+          CHROME: /usr/bin/google-chrome
         run: |
-          export CHROME="$(node -e "console.log(require('playwright').chromium.executablePath())")"
           start=$(date +%s)
           node test/gate.mjs
           end=$(date +%s)
-          echo "browser gate: $((end - start)) s wall, chromium $($CHROME --version | sed 's/^[^0-9]*//'), on fixture origins served by the job" >> "$GITHUB_STEP_SUMMARY"
+          echo "browser gate: $((end - start)) s wall, $($CHROME --version | sed 's/^[^0-9]*//'), on fixture origins served by the job" >> "$GITHUB_STEP_SUMMARY"
       - name: keep the screenshots
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: browser-gate-screenshots
