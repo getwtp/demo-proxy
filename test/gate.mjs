@@ -434,8 +434,8 @@ async function main() {
   console.log(`\n${results.length - failed.length}/${results.length} checks passed; screenshots in ${OUT}`);
   if (failed.length) {
     console.log(failed.map((r) => `  FAIL ${r.name} ${r.detail}`).join("\n"));
-    process.exit(1);
   }
+  process.exit(failed.length ? 1 : 0);
 }
 
 main().catch((error) => {

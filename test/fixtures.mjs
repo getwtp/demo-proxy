@@ -168,6 +168,11 @@ export async function startFixtures() {
     refusedPort,
     ports: [plainPort, tlsPort, refusedPort],
     async close() {
+      // The relay keeps its sockets open, and `server.close()` waits for every
+      // connection to end — which it never does. Cutting the connections is what
+      // lets the gate process actually exit.
+      plainServer.closeAllConnections?.();
+      tlsServer.closeAllConnections?.();
       await Promise.all([close(plainServer), close(tlsServer)]);
     },
   };
