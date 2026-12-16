@@ -1,0 +1,37 @@
+# The deterministic gates on every push and pull request: the relay's codec,
+# policy and queue, the build (which fetches the pinned wasm and bundles the
+# service worker), and a check that what the Worker serves is actually there.
+# The browser gate is `npm test` locally — see the comment on its step.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: the relay's codec, policy and queue
+        run: node --test test/wire.test.mjs
+      - name: build (fetch the pinned wasm, bundle the worker)
+        run: node build.mjs
+      # The browser gate drives the whole path against real origins, which on a
+      # shared runner means real network conditions and real DNS failures; it
+      # hung past the job timeout the first time it ran here. It stays a local
+      # command (`npm test`) until it has a runner it behaves on, and CI keeps
+      # the two things that are deterministic: the relay and the build.
+      - name: the shell and the service worker are in the build
+        run: |
+          test -f public/index.html
+          test -f public/app.js
+          test -f public/sw.js
+          node -e "const m=require('./public/wasm/manifest.json'); if (m.assets.length !== 3) process.exit(1); console.log(m.assets.map(a => a.name + ' ' + a.version + ' ' + a.sha256.slice(0, 12)).join(' | '))"

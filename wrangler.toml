@@ -1,0 +1,29 @@
+# One Worker: the relay at /wtp, the shell and its assets from ./public.
+name = "demo-proxy"
+main = "worker/index.js"
+compatibility_date = "2026-12-06"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[observability]
+enabled = true
+
+[vars]
+# Ports the relay will dial. A browser needs 443 and 80; nothing else is
+# widened by default, because every open port is a thing a stranger can reach
+# through our address.
+ALLOWED_PORTS = "443,80"
+
+# Empty means any public host. Set it to a comma-separated list to pin a
+# deployment to the origins the shell advertises, e.g. "example.com,*.wikipedia.org".
+# See README, "Abuse surface".
+ALLOWED_HOSTS = ""
+
+# Concurrent streams one WebSocket session may hold. Workers allows six
+# simultaneous outbound connections per request, so this is the platform's
+# number, not a tuning knob; a seventh CONNECT waits in the relay's queue.
+MAX_STREAMS = "6"
+# Total CONNECTs one session may ever make, and the ceiling on queued ones.
+MAX_CONNECTS = "256"
