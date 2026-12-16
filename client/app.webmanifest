@@ -1,0 +1,10 @@
+{
+  "name": "demo-proxy",
+  "short_name": "demo-proxy",
+  "description": "A browser shell over a Wayfarer WTP relay on Cloudflare Workers.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f2f4f8",
+  "theme_color": "#f2f4f8"
+}

@@ -1,0 +1,61 @@
+{
+  "checked": "2026-12-16",
+  "method": "Each entry was loaded through this shell, its service worker and its Worker relay, in headless Chrome on the development machine, and the page's title, text and images read back from the frame. Nothing is on this list because it ought to work.",
+  "note": "The rewriter maps HTML attributes and CSS url(). Anything that builds URLs in JavaScript, needs a sign-in, or leans on a third origin breaks, and sites checked on 2026-12-16 that did not survive are named in the README rather than kept here: developer.mozilla.org and bbc.com navigate themselves out of the prefix, scotthelme.co.uk likewise, and squoosh.app and webglreport.com refused the TLS 1.3 handshake from wtls.wasm.",
+  "origins": [
+    {
+      "name": "example.com",
+      "url": "https://example.com/",
+      "kind": "document",
+      "note": "The minimal page. One heading, one link, nothing else to blame."
+    },
+    {
+      "name": "Berkshire Hathaway",
+      "url": "https://www.berkshirehathaway.com/",
+      "kind": "document",
+      "note": "A 1990s table layout, so nothing here depends on modern page shape."
+    },
+    {
+      "name": "GOV.UK",
+      "url": "https://www.gov.uk/",
+      "kind": "document",
+      "note": "Relative URLs, self-hosted fonts, a government-strict CSP."
+    },
+    {
+      "name": "Wikipedia portal",
+      "url": "https://www.wikipedia.org/",
+      "kind": "document",
+      "note": "Session cookies, many root-absolute links, no scraper fight."
+    },
+    {
+      "name": "Hacker News",
+      "url": "https://news.ycombinator.com/",
+      "kind": "document",
+      "note": "A page whose login is a form post, with no JavaScript at all."
+    },
+    {
+      "name": "web.dev",
+      "url": "https://web.dev/",
+      "kind": "document",
+      "note": "Preloads, fonts and images across ten subresources."
+    },
+    {
+      "name": "W3Schools forms",
+      "url": "https://www.w3schools.com/html/html_forms.asp",
+      "kind": "document",
+      "note": "Twenty-eight images and a form, on a plain static host."
+    },
+    {
+      "name": "form echo",
+      "url": "https://httpbingo.org/forms/post",
+      "kind": "endpoint",
+      "note": "A form that posts and shows what arrived, multipart included."
+    },
+    {
+      "name": "jsonplaceholder",
+      "url": "https://jsonplaceholder.typicode.com/todos/1",
+      "kind": "endpoint",
+      "note": "A JSON body that never changes, so a diff means us."
+    }
+  ]
+}

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2f4f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141922" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="description"
+      content="A browser shell over a Wayfarer Transport Protocol relay on Cloudflare Workers. It carries a page you choose, on origins known to work, and says so when one does not."
+    />
+    <title>demo-proxy</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b6cf6'/%3E%3Cpath d='M6 21.5 16 7l10 14.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#url">Skip to the address bar</a>
+
+    <div class="app" id="app">
+      <header class="chrome">
+        <div class="tab-row">
+          <span class="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 17.5 12 5.5l8 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <div class="tabs" id="tabs" role="tablist" aria-label="Open tabs"></div>
+          <button type="button" class="icon-btn new-tab" id="new-tab" aria-label="New tab (Ctrl+T)" title="New tab (Ctrl+T)">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <div class="tab-row-fill"></div>
+          <button type="button" class="icon-btn" id="settings-toggle" aria-label="Settings and diagnostics (Ctrl+,)" aria-expanded="false" title="Settings (Ctrl+,)">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 7.9l1.9 1.1M17.2 15l1.9 1.1M4.9 16.1l1.9-1.1M17.2 9l1.9-1.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <form class="toolbar" id="omnibox" role="search" autocomplete="off">
+          <div class="nav-buttons">
+            <button type="button" class="icon-btn" id="back" aria-label="Back (Alt+Left)" title="Back">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="forward" aria-label="Forward (Alt+Right)" title="Forward">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="reload" aria-label="Reload (Ctrl+R)" title="Reload">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.1-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+
+          <div class="omni" id="omni">
+            <span class="security" id="security" title="Scheme">
+              <svg class="lock" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              <svg class="globe" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 12h16M12 4c2.5 2.4 2.5 13.6 0 16M12 4c-2.5 2.4-2.5 13.6 0 16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+            </span>
+            <span class="favicon-holder"><img id="favicon" alt="" width="16" height="16" decoding="async" /><svg class="favicon-fallback" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 12h16M12 4c2.5 2.4 2.5 13.6 0 16M12 4c-2.5 2.4-2.5 13.6 0 16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+            <input
+              id="url"
+              name="url"
+              type="text"
+              inputmode="url"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              enterkeyhint="go"
+              placeholder="Type a URL — https://example.com"
+              aria-label="Address"
+              aria-describedby="omni-hint"
+            />
+            <button type="button" class="icon-btn stop" id="stop" aria-label="Stop loading" title="Stop" hidden>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>
+            </button>
+            <span class="progress" id="progress" hidden></span>
+          </div>
+
+          <button type="button" class="icon-btn" id="bookmark-button" aria-label="Bookmark this page (Ctrl+D)" aria-pressed="false" title="Bookmark">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path id="star-path" d="m12 4.5 2.35 4.9 5.4.75-3.9 3.75.95 5.3L12 16.7l-4.8 2.5.95-5.3-3.9-3.75 5.4-.75Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          </button>
+
+          <button type="submit" class="go" id="go" aria-label="Go">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12h13M13 6.5 18.5 12 13 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </form>
+        <p class="sr-only" id="omni-hint">Enter an http or https address. demo-proxy is not a search engine.</p>
+      </header>
+
+      <main class="view" id="view">
+        <div class="pages" id="pages"></div>
+        <div class="status-bar" id="status-bar" role="status" aria-live="polite">
+          <span id="status-text"></span>
+        </div>
+      </main>
+
+      <aside class="drawer" id="settings" aria-label="Settings" hidden>
+        <div class="drawer-head">
+          <h2>Settings</h2>
+          <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <section class="setting">
+          <h3>Relay</h3>
+          <p class="help">Every page is carried by a WTP relay. The default is this Worker's own <code>/wtp</code> route; a <code>posthouse</code> or self-hosted relay works too.</p>
+          <form id="relay-form" class="field-row">
+            <input id="relay-input" type="text" spellcheck="false" autocomplete="off" placeholder="wss://your-worker.example.workers.dev/wtp" aria-label="Relay endpoint" />
+            <button type="submit" class="button">Save</button>
+          </form>
+          <p class="status-line" id="relay-status">Checking the relay…</p>
+          <button type="button" class="link-button" id="relay-reset">Use this Worker's relay</button>
+        </section>
+
+        <section class="setting">
+          <h3>Theme</h3>
+          <div class="segmented" role="radiogroup" aria-label="Theme">
+            <button type="button" role="radio" aria-checked="true" data-theme="system">System</button>
+            <button type="button" role="radio" aria-checked="false" data-theme="light">Light</button>
+            <button type="button" role="radio" aria-checked="false" data-theme="dark">Dark</button>
+          </div>
+        </section>
+
+        <section class="setting">
+          <h3>This page</h3>
+          <table class="diagnostics" id="diagnostics">
+            <tbody>
+              <tr><th scope="row">Address</th><td id="diag-address">—</td></tr>
+              <tr><th scope="row">Carrier</th><td id="diag-carrier">—</td></tr>
+              <tr><th scope="row">Protocol</th><td id="diag-protocol">—</td></tr>
+              <tr><th scope="row">Status</th><td id="diag-status">—</td></tr>
+              <tr><th scope="row">Up / down</th><td id="diag-bytes">—</td></tr>
+              <tr><th scope="row">Connect</th><td id="diag-connect">—</td></tr>
+              <tr><th scope="row">First byte</th><td id="diag-first">—</td></tr>
+              <tr><th scope="row">Complete</th><td id="diag-total">—</td></tr>
+              <tr><th scope="row">Rewrite</th><td id="diag-rewrite">—</td></tr>
+            </tbody>
+          </table>
+          <div class="field-row">
+            <button type="button" class="button quiet" id="diag-refresh">Refresh</button>
+            <button type="button" class="button quiet" id="diag-copy">Copy diagnostics</button>
+          </div>
+        </section>
+
+        <section class="setting">
+          <h3>Session</h3>
+          <p class="help">History, bookmarks, open tabs and these settings live in this browser only, in IndexedDB. Nothing here is sent to the relay.</p>
+          <div class="field-row">
+            <button type="button" class="button quiet" id="clear-history">Clear history</button>
+            <button type="button" class="button danger" id="clear-all">Clear everything</button>
+          </div>
+        </section>
+
+        <section class="setting">
+          <h3>Keyboard</h3>
+          <dl class="keys">
+            <dt><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>T</kbd></dt><dd>New tab</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>W</kbd></dt><dd>Close tab</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>L</kbd></dt><dd>Address bar</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>R</kbd></dt><dd>Reload</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd></dt><dd>Reload and reopen the relay session</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>D</kbd></dt><dd>Bookmark</dd>
+            <dt><kbd>Alt</kbd> + <kbd>←</kbd>/<kbd>→</kbd></dt><dd>Back / forward</dd>
+          </dl>
+        </section>
+
+        <section class="setting about">
+          <h3>About</h3>
+          <p class="help" id="about-text">
+            demo-proxy carries pages over WTP 1 through a Cloudflare Worker, with the translator, wtls and rewriter
+            WebAssembly modules pinned from their releases. It is a demonstration, not a general-purpose proxy, and
+            not an anonymity tool: the Worker sees the host you connect to.
+          </p>
+          <p class="help" id="build-line">build —</p>
+        </section>
+      </aside>
+
+      <div class="support-banner" id="support-banner" hidden>
+        <p>
+          <strong>This browser cannot run the proxy.</strong>
+          Proxied pages need a service worker. Without one the shell still opens, but no page will load.
+        </p>
+      </div>
+    </div>
+
+    <template id="tab-template">
+      <div class="tab" role="tab">
+        <img class="tab-icon" alt="" width="14" height="14" />
+        <svg class="tab-icon-fallback" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 12h16M12 4c2.5 2.4 2.5 13.6 0 16M12 4c-2.5 2.4-2.5 13.6 0 16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        <span class="tab-title"></span>
+        <span class="tab-spinner" hidden></span>
+        <button type="button" class="tab-close" aria-label="Close tab">
+          <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </template>
+
+    <template id="pane-template">
+      <div class="pane" hidden>
+        <div class="newtab">
+          <div class="newtab-inner">
+            <header class="newtab-head">
+              <span class="newtab-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 17.5 12 5.5l8 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <div>
+                <h1>demo-proxy</h1>
+                <p>A page you choose, carried by Wayfarer over a Cloudflare Worker.</p>
+              </div>
+            </header>
+
+            <p class="honesty">
+              <strong>This is a working proxy, not the whole web.</strong>
+              The rewriter maps HTML attributes and CSS <code>url()</code>. Pages that build URLs in JavaScript,
+              need a sign-in, or load from a third origin will break. What follows is what we have actually seen load.
+            </p>
+
+            <section class="newtab-section">
+              <div class="section-head">
+                <h2>Known to work</h2>
+                <span class="section-note">checked by the Wayfarer corpus</span>
+              </div>
+              <div class="origin-grid"></div>
+            </section>
+
+            <section class="newtab-section recent-section" hidden>
+              <div class="section-head">
+                <h2>Recent</h2>
+                <button type="button" class="link-button clear-recent">Clear</button>
+              </div>
+              <ul class="recent-list"></ul>
+            </section>
+
+            <footer class="newtab-foot">
+              <p>
+                <button type="button" class="link-button" data-open-settings>Settings and diagnostics</button>
+                <span aria-hidden="true">·</span>
+                <a href="https://github.com/getwtp/wayfarer" rel="noreferrer noopener">How WTP works</a>
+              </p>
+            </footer>
+          </div>
+        </div>
+        <iframe class="frame" title="Proxied page" allow="clipboard-read; clipboard-write; fullscreen" referrerpolicy="no-referrer" loading="eager"></iframe>
+      </div>
+    </template>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
