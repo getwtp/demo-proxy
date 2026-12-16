@@ -1,6 +1,7 @@
-# Both gates on every push and pull request. The e2e gate drives the Chrome that
-# the ubuntu runner already has, and starts its own `wrangler dev`, so this runs
-# the whole path — shell, service worker, relay, TLS, origin — with no account.
+# The deterministic gates on every push and pull request: the relay's codec,
+# policy and queue, the build (which fetches the pinned wasm and bundles the
+# service worker), and a check that what the Worker serves is actually there.
+# The browser gate is `npm test` locally — see the comment on its step.
 name: ci
 
 on:
