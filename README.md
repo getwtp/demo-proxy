@@ -87,6 +87,10 @@ gate proves the handshake runs and rejects a self-signed chain as a named `tls` 
 covers the successful case against real origins. That is the one assertion deliberately left out of
 the CI gate.
 
+The self-signed certificate and key in `test/fixtures/` are a **throwaway pair for 127.0.0.1
+fixtures**: nothing deployed uses them, no trust store contains them, and they exist only so the gate
+can exercise a TLS refusal offline. The key is committed on purpose.
+
 **The sweep.** `npm run test:sweep` starts its own `wrangler dev`, drives real Chrome, and checks the
 same twenty things against `example.com`, `berkshirehathaway.com`, `wikipedia.org` and a `.invalid`
 name. It is a pre-release command on `main`, not a gate: a public origin having a bad afternoon is not
