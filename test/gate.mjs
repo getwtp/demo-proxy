@@ -108,6 +108,9 @@ async function startServer(ports, port) {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
     shell: process.platform === "win32",
+    // A fresh runner has no wrangler config, and a question on stdin would be a
+    // hang with stdio ignored. Telemetry stays off and the run is non-interactive.
+    env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
   });
   server.stdout.on("data", () => {});
   server.stderr.on("data", (chunk) => process.stderr.write(chunk));
@@ -130,9 +133,11 @@ async function startServer(ports, port) {
 }
 
 const results = [];
+const started = Date.now();
 function check(name, ok, detail = "") {
   results.push({ name, ok, detail });
-  console.log(`${ok ? "  ok  " : "  FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  const at = ((Date.now() - started) / 1000).toFixed(1);
+  console.log(`${ok ? "  ok  " : "  FAIL"} ${name} @${at}s${detail ? ` — ${detail}` : ""}`);
 }
 
 async function shot(page, name) {
@@ -178,8 +183,20 @@ async function visit(page, url) {
 }
 
 async function main() {
+  // A stall must become a named failure inside the job timeout, not a cancel:
+  // this prints the last check that passed and the one it was waiting on.
+  const watchdog = setTimeout(() => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    console.error(`\nGATE TIMEOUT after ${seconds} s; last check: ${results.at(-1)?.name ?? "none"}`);
+    stopServer();
+    process.exit(2);
+  }, Number(process.env.GATE_TIMEOUT_MS) || 8 * 60_000);
+  watchdog.unref?.();
+
   fixtures = await startFixtures();
+  console.log(`fixtures started @${((Date.now() - started) / 1000).toFixed(1)}s`);
   if (!base) await startServer(fixtures.ports, Number(process.env.GATE_PORT) || (await freePort()));
+  console.log(`wrangler dev answered @${((Date.now() - started) / 1000).toFixed(1)}s`);
   console.log(`fixtures: ${fixtures.plain.origin} ${fixtures.tls.origin} refused:${fixtures.refusedPort}`);
 
   const browser = await launchBrowser();
