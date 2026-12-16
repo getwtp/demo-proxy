@@ -87,6 +87,10 @@ gate proves the handshake runs and rejects a self-signed chain as a named `tls` 
 covers the successful case against real origins. That is the one assertion deliberately left out of
 the CI gate.
 
+The self-signed certificate and key in `test/fixtures/` are a **throwaway pair for 127.0.0.1
+fixtures**: nothing deployed uses them, no trust store contains them, and they exist only so the gate
+can exercise a TLS refusal offline. The key is committed on purpose.
+
 **The sweep.** `npm run test:sweep` starts its own `wrangler dev`, drives real Chrome, and checks the
 same twenty things against `example.com`, `berkshirehathaway.com`, `wikipedia.org` and a `.invalid`
 name. It is a pre-release command on `main`, not a gate: a public origin having a bad afternoon is not
@@ -199,19 +203,50 @@ run.**
 
 ## Deploy
 
-Production is not deployed. The deploy workflow — `wrangler deploy` on push to `main`, a preview
-environment on a pull request, and a clean skip without credentials — lands in the next pull request,
-in that order. What this tree guarantees today is the build: `node build.mjs` fetches only the wasm
-pinned in `wasm-pins.json`, refuses bytes that do not match its SHA-256, and writes
-`public/wasm/manifest.json` from the pins, so an image built from a commit is the same bytes every
-time.
+Production is not deployed. It waits on the decisions in "What Oliver has to answer" below.
 
-The manual path, for a person with a token in their shell:
+Once those are answered and the credentials exist, the deploy is one command:
+
+```sh
+gh workflow run deploy.yml --repo getwtp/demo-proxy --ref main
+```
+
+That runs `.github/workflows/deploy.yml` on `main`: `npm ci`, `node build.mjs` (which verifies the
+pinned wasm and fails closed), then `npx wrangler deploy`. The same file deploys
+`wrangler deploy --env preview` on a pull request and posts the preview URL on the PR.
+
+What the deploy workflow guarantees:
+
+- **Fail closed on the bytes.** `build.mjs` refuses an asset whose SHA-256 or version is not the one in
+  `wasm-pins.json`, so a deploy from a commit is the same bytes every time and a replaced upstream
+  release is a deliberate commit changing the pin.
+- **Never deploy without credentials.** If `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are
+  absent, the job builds, verifies, writes "deploy skipped: no credentials" into the run summary and
+  ends green. It never falls back to `wrangler login`, a local profile, or an unauthenticated guess.
+- **Nothing else.** No secret is stored in this repository, and nothing here runs `wrangler login`.
+
+The manual equivalent, for a person with the token in their shell:
 
 ```sh
 npm install
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
 ```
+
+Then check it: `curl https://<name>.<subdomain>.workers.dev/healthz` → `ok`, then `/api/info` for the
+relay's policy, then open the root URL and load `example.com`.
+
+### What Oliver has to answer
+
+1. **The Cloudflare account and the token.** A Workers-enabled account, `CLOUDFLARE_API_TOKEN`
+   (*Workers Scripts: Edit*) and `CLOUDFLARE_ACCOUNT_ID` set as repository secrets. Nothing can deploy
+   without them, and this repository will not ask for them itself.
+2. **Which path — B or A.** B (a `posthouse` relay on his server) needs a hostname and a TLS-terminating
+   proxy; A (free Workers) needs the CPU measurement above to pass.
+3. **If A: pinned or open.** `ALLOWED_HOSTS` set to the curated origins, or empty with a WAF
+   rate-limiting rule on `/wtp`. A public demo should be pinned; the relay queues and refuses rather
+   than pretending otherwise either way.
+4. **If A: the Workers plan.** The claim in this file is only that the free plan's 10 ms CPU ceiling is
+   the number that decides it, and that it is unmeasured. Paid is not proposed here.
 
 ## Worker limits
 

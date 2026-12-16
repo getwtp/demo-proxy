@@ -14,7 +14,7 @@
 // TCP origin, the relay's six-socket queue, and the named failure surfaces for
 // a refused connection and for a self-signed TLS chain.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -46,9 +46,21 @@ let devPort = 0;
 let fixtures = null;
 let base = process.env.BASE ?? "";
 
-// Killing the wrapper is not enough on Windows: workerd is a grandchild and
-// keeps the port. So the port itself is what gets cleared, on both platforms,
-// and nothing from an abandoned run is left holding a socket.
+// Teardown has to enumerate by this worktree, not by a pid this process
+// remembers: a run that is killed outright (CI cancel, a tool timeout, Ctrl-C)
+// never reaches its own `finally`, and a `wrangler dev` tree left behind costs a
+// core until someone notices. Only this worktree's own node/workerd/esbuild
+// processes can match, and this process never matches itself.
+function cleanupStrays() {
+  if (process.platform === "win32") {
+    const root = ROOT.replace(/'/g, "''");
+    const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + root + "*' -and $_.Name -match '^(node|workerd|esbuild)\\.exe$' } | ForEach-Object { if ($_.ProcessId -ne " + process.pid + ") { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }";
+    spawnSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore" });
+  } else {
+    spawnSync("sh", ["-c", `pgrep -f '${ROOT}/node_modules' | grep -v '^${process.pid}$' | xargs -r kill -9`], { stdio: "ignore" });
+  }
+}
+
 function stopServer() {
   if (!server) return;
   const pid = server.pid;
@@ -68,6 +80,7 @@ function stopServer() {
     }
     spawn("sh", ["-c", "lsof -ti tcp:" + port + " | xargs -r kill -9"], { stdio: "ignore" });
   }
+  cleanupStrays();
 }
 
 // The run's own configuration, because the fixture ports are ephemeral and the
@@ -103,11 +116,14 @@ async function startServer(ports, port) {
   devPort = port;
   base = `http://127.0.0.1:${port}`;
   const config = writeGateConfig(ports);
-  const args = ["wrangler", "dev", "--config", config, "--port", String(port), "--ip", "127.0.0.1", "--local"];
-  server = spawn(process.platform === "win32" ? "npx.cmd" : "npx", args, {
+  // Spawn the wrangler entry directly, with this node. Going through
+  // `npx` on Windows adds a `cmd.exe` wrapper, and that wrapper is what let a
+  // `workerd` grandchild outlive the tree kill.
+  const wrangler = path.join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
+  const args = [wrangler, "dev", "--config", config, "--port", String(port), "--ip", "127.0.0.1", "--local"];
+  server = spawn(process.execPath, args, {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
-    shell: process.platform === "win32",
     // A fresh runner has no wrangler config, and a question on stdin would be a
     // hang with stdio ignored. Telemetry stays off and the run is non-interactive.
     env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
@@ -130,6 +146,12 @@ async function startServer(ports, port) {
   if (!portsItKnows.includes(ports[0])) {
     throw new Error(`the server on ${base} is not this run's: it dials ${portsItKnows.join(",")}, expected ${ports[0]}`);
   }
+}
+
+// `node test/gate.mjs --clean` clears what an abruptly killed run left behind.
+if (process.argv.includes("--clean")) {
+  cleanupStrays();
+  process.exit(0);
 }
 
 const results = [];
@@ -192,6 +214,18 @@ async function main() {
     process.exit(2);
   }, Number(process.env.GATE_TIMEOUT_MS) || 8 * 60_000);
   watchdog.unref?.();
+
+  // A previous run that was killed outright leaves its dev server behind; this
+  // run clears it before it starts, so a straggler never costs more than one
+  // cycle.
+  cleanupStrays();
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      stopServer();
+      fixtures?.close?.();
+      process.exit(130);
+    });
+  }
 
   fixtures = await startFixtures();
   console.log(`fixtures started @${((Date.now() - started) / 1000).toFixed(1)}s`);

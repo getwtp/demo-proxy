@@ -10,6 +10,13 @@
 //   tls      a real TLS origin, self-signed on purpose, so wtls.wasm runs its
 //            handshake and rejects the chain — the `tls` failure surface
 //   refused  a port nothing listens on, for the `connect` failure surface
+//
+// `fixtures/tls-key.pem` and `fixtures/tls-cert.pem` are a throwaway self-signed
+// key pair for 127.0.0.1, valid only for these loopback fixtures. Nothing
+// deployed uses them, no trust store contains them, and they exist so the gate
+// can prove offline that wtls.wasm runs a handshake and refuses an unknown chain.
+// The certificate is 100 years wide and public on purpose: it must never be
+// trusted, and a gate that needed a fresh one would stop being deterministic.
 
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
