@@ -108,6 +108,13 @@ test("the host policy refuses a way back into the network it runs on", () => {
   assert.equal(allowedHost("metadata.internal", []), false);
 });
 
+test("the loopback waiver is opt-in, and off by default", () => {
+  assert.equal(allowedHost("127.0.0.1", [], true), true);
+  assert.equal(allowedHost("localhost", [], true), true);
+  assert.equal(allowedHost("127.0.0.1", [], false), false);
+  assert.equal(allowedHost("localhost", []), false);
+});
+
 test("a pinned host list matches suffixes and wildcards only", () => {
   const list = ["example.com", "*.wikipedia.org"];
   assert.equal(allowedHost("example.com", list), true);

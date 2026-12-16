@@ -101,13 +101,14 @@
 
         <section class="setting">
           <h3>Relay</h3>
-          <p class="help">Every page is carried by a WTP relay. The default is this Worker's own <code>/wtp</code> route; a <code>posthouse</code> or self-hosted relay works too.</p>
+          <p class="help">Every page is carried by a WTP relay. This build's default is <code id="relay-default">this Worker's own /wtp route</code>; a self-hosted <code>posthouse</code> behind WSS is the shape recommended above one user. Saving one here overrides it in this browser.</p>
           <form id="relay-form" class="field-row">
             <input id="relay-input" type="text" spellcheck="false" autocomplete="off" placeholder="wss://your-worker.example.workers.dev/wtp" aria-label="Relay endpoint" />
             <button type="submit" class="button">Save</button>
           </form>
           <p class="status-line" id="relay-status">Checking the relay…</p>
           <button type="button" class="link-button" id="relay-reset">Use this Worker's relay</button>
+          <p class="help" id="worker-limits">This endpoint is sized for one small app: a Worker gives 10 ms of CPU per invocation and six outbound sockets per request — <a href="https://github.com/getwtp/demo-proxy#worker-limits">why, and what to run instead</a>.</p>
         </section>
 
         <section class="setting">

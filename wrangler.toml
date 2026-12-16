@@ -27,3 +27,8 @@ ALLOWED_HOSTS = ""
 MAX_STREAMS = "6"
 # Total CONNECTs one session may ever make, and the ceiling on queued ones.
 MAX_CONNECTS = "256"
+
+# ALLOW_PRIVATE_HOSTS is deliberately absent. It waives the relay's refusal to
+# dial loopback and private addresses, and only the browser gate's loopback
+# fixtures set it (the generated config `test/gate.mjs` writes for its run). A deployed Worker
+# with it set is a way into its operator's network; `/api/info` reports it.
