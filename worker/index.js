@@ -30,7 +30,10 @@ function policy(env) {
   // Six is the platform's own ceiling on simultaneous outbound connections.
   const maxStreams = Math.min(Number(env.MAX_STREAMS) || 6, 6);
   const maxConnects = Number(env.MAX_CONNECTS) || 256;
-  return { ports, hosts, maxStreams, maxConnects };
+  // Test-only waiver, for the browser gate's loopback fixtures. Never set on a
+  // deployment; /api/info reports it so a mistake is visible.
+  const allowPrivate = env.ALLOW_PRIVATE_HOSTS === "1";
+  return { ports, hosts, maxStreams, maxConnects, allowPrivate };
 }
 
 export default {
@@ -64,6 +67,7 @@ export default {
             ports: rules.ports,
             hosts: rules.hosts,
             hostListPinned: rules.hosts.length > 0,
+            allowsPrivateHosts: rules.allowPrivate,
             maxConnects: rules.maxConnects,
           },
         },

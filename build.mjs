@@ -6,8 +6,17 @@
 //   public/{index.html,app.js,style.css}   the shell
 //   public/known-origins.json              the curated origin list
 //
-// The shell is a module; the worker is bundled because module service workers
-// are still missing on iOS Safari, and the shell is meant to work on a phone.
+// The pin is `wasm-pins.json`, and it is checked rather than trusted: a fetched
+// asset whose SHA-256 is not the pinned digest fails the build, so a deploy from
+// a commit is the same bytes every time and an upstream release cannot change
+// what this commit ships.
+//
+// `RELAY_URL` is the build setting for a relay that is not this Worker's own:
+//
+//   RELAY_URL=wss://relay.example.com/wtp npm run build
+//
+// The shell and the service worker both take it, and with it unset they fall
+// back to this Worker's own /wtp route.
 
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -20,23 +29,31 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const CLIENT = path.join(ROOT, "client");
 const PUBLIC = path.join(ROOT, "public");
 const WASM = path.join(PUBLIC, "wasm");
+const PINS_FILE = path.join(ROOT, "wasm-pins.json");
 
-// The pin is the tag. Bumping one is a commit that says what changed upstream,
-// and the digest goes into the manifest so a deploy can be checked against it.
-const PINS = [
-  { name: "wtp.wasm", repo: "getwtp/translator", version: process.env.WTP_VERSION ?? "v1.7.0" },
-  { name: "wtls.wasm", repo: "getwtp/wtls", version: process.env.WTLS_VERSION ?? "v0.1.1" },
-  { name: "rewriter.wasm", repo: "getwtp/rewriter", version: process.env.REWRITER_VERSION ?? "v0.1.1" },
-];
+const pins = JSON.parse(await readFile(PINS_FILE, "utf8"));
+if (!Array.isArray(pins.assets) || pins.assets.length !== 3) {
+  console.error(`${PINS_FILE}: expected three pinned assets, found ${pins.assets?.length ?? 0}`);
+  process.exit(1);
+}
 
 const force = process.argv.includes("--force");
 const step = (text) => console.log(`\x1b[2m→\x1b[0m ${text}`);
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function fail(lines) {
+  console.error(`\n${lines.join("\n")}`);
+  process.exit(1);
+}
 
 await rm(PUBLIC, { recursive: true, force: true });
 await mkdir(WASM, { recursive: true });
 
 const manifest = [];
-for (const pin of PINS) {
+for (const pin of pins.assets) {
+  if (!/^v\d+\.\d+\.\d+$/.test(pin.version)) {
+    fail([`${pin.name}: "${pin.version}" is not a release tag, so it cannot name an asset`]);
+  }
   const out = path.join(WASM, pin.name);
   const url = `https://github.com/${pin.repo}/releases/download/${pin.version}/${pin.name}`;
   if (!force && existsSync(out)) {
@@ -45,46 +62,82 @@ for (const pin of PINS) {
     step(`fetch ${pin.name} ${pin.version}`);
     const response = await fetch(url, { redirect: "follow" });
     if (!response.ok) {
-      console.error(`\n${pin.name}: HTTP ${response.status} from ${url}`);
-      console.error("The pin is a release tag; check it exists before changing the build.");
-      process.exit(1);
+      fail([
+        `${pin.name}: HTTP ${response.status} from ${url}`,
+        "The pin is a release tag; check it exists before changing the pin.",
+      ]);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.length < 1024 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
-      console.error(`\n${pin.name}: ${bytes.length} bytes and not a wasm module`);
-      process.exit(1);
+      fail([`${pin.name}: ${bytes.length} bytes and not a wasm module`]);
     }
     await writeFile(out, bytes);
   }
+
   const bytes = await readFile(out);
+  const sha256 = digest(bytes);
+  if (sha256 !== pin.sha256) {
+    fail([
+      `${pin.name} ${pin.version}: the bytes do not match wasm-pins.json.`,
+      `  pinned sha256: ${pin.sha256}`,
+      `  actual sha256: ${sha256}`,
+      `  pinned bytes:  ${pin.bytes ?? "unstated"}`,
+      `  actual bytes:  ${bytes.length}`,
+      "",
+      "A deploy must ship the bytes this commit pins. If upstream really did",
+      "replace a released asset, that is a deliberate commit changing the pin.",
+    ]);
+  }
+  if (typeof pin.bytes === "number" && bytes.length !== pin.bytes) {
+    fail([`${pin.name}: ${bytes.length} bytes, wasm-pins.json says ${pin.bytes}`]);
+  }
+
   manifest.push({
     name: pin.name,
     repo: pin.repo,
     version: pin.version,
     bytes: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256,
   });
-  console.log(`  ${pin.name} ${(bytes.length / 1024).toFixed(1)} KiB ${manifest.at(-1).sha256.slice(0, 12)}`);
+  console.log(`  ${pin.name} ${(bytes.length / 1024).toFixed(1)} KiB ${sha256.slice(0, 12)}`);
 }
-await writeFile(path.join(WASM, "manifest.json"), JSON.stringify({ built: new Date().toISOString(), assets: manifest }, null, 2));
+await writeFile(
+  path.join(WASM, "manifest.json"),
+  JSON.stringify({ pinnedBy: "wasm-pins.json", assets: manifest }, null, 2),
+);
+
+const relayUrl = String(process.env.RELAY_URL ?? "").trim();
+if (relayUrl !== "" && !/^(wss?|https?):\/\/[^/]+/.test(relayUrl)) {
+  fail([`RELAY_URL="${relayUrl}" is not a ws://, wss://, http:// or https:// endpoint`]);
+}
+const define = { __RELAY_URL__: JSON.stringify(relayUrl) };
+
+function bundle(entry, format) {
+  return build({
+    entryPoints: [path.join(CLIENT, entry)],
+    outfile: path.join(PUBLIC, entry),
+    bundle: true,
+    format,
+    target: ["es2022"],
+    legalComments: "none",
+    define,
+    logLevel: "warning",
+  });
+}
 
 step("bundle the service worker");
-await build({
-  entryPoints: [path.join(CLIENT, "sw.js")],
-  outfile: path.join(PUBLIC, "sw.js"),
-  bundle: true,
-  format: "iife",
-  target: ["es2022"],
-  legalComments: "none",
-  logLevel: "warning",
-});
+await bundle("sw.js", "iife");
 
-step("copy the shell");
-for (const name of ["index.html", "app.js", "style.css", "known-origins.json", "app.webmanifest"]) {
+step("bundle the shell");
+await bundle("app.js", "esm");
+
+step("copy the static shell");
+for (const name of ["index.html", "style.css", "known-origins.json", "app.webmanifest"]) {
   await copyFile(path.join(CLIENT, name), path.join(PUBLIC, name));
 }
 
 const shell = await readFile(path.join(PUBLIC, "sw.js"));
 console.log(`\nbuilt ${PUBLIC}`);
 console.log(`  sw.js ${(shell.length / 1024).toFixed(1)} KiB bundled`);
+console.log(`  relay ${relayUrl || "this Worker's /wtp"}`);
 console.log("  `npm run dev` for wrangler dev, `npm run deploy` to publish.");

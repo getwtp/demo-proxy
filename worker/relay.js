@@ -148,7 +148,7 @@ export class Relay {
       );
       return;
     }
-    if (!allowedHost(host, this.policy.hosts)) {
+    if (!allowedHost(host, this.policy.hosts, this.policy.allowPrivate)) {
       this.sendFrame(
         FRAME.RESET,
         frame.stream,
@@ -349,10 +349,13 @@ function u32(n) {
  * public relay is not a trust boundary for its operator's network anyway; see
  * README, "Abuse surface".
  */
-export function allowedHost(host, allowlist) {
+export function allowedHost(host, allowlist, allowPrivate = false) {
   const name = String(host).trim().toLowerCase().replace(/\.$/, "");
   if (name === "") return false;
-  if (isPrivateName(name)) return false;
+  // `allowPrivate` is the one waiver: a relay that is not a public relay (the
+  // browser gate's loopback fixtures, the reference relay's --allow-private).
+  // A deployment must never set it.
+  if (!allowPrivate && isPrivateName(name)) return false;
   if (!allowlist || allowlist.length === 0) return true;
   const bare = name.startsWith("www.") ? name.slice(4) : name;
   return allowlist.some((entry) => {

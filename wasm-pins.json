@@ -1,0 +1,26 @@
+{
+  "note": "The wasm this build ships, pinned by release tag and SHA-256. build.mjs fetches only what is written here and fails closed if an asset's bytes or version disagree, so a deploy from a commit is the same bytes every time, and a replaced upstream release is a deliberate commit changing this file. To bump: change the version, the sha256 and the bytes together, and say why in the commit.",
+  "assets": [
+    {
+      "name": "wtp.wasm",
+      "repo": "getwtp/translator",
+      "version": "v1.7.0",
+      "bytes": 189675,
+      "sha256": "66b1217df5c670e24d4c5be51ad9c0dcdca5bcf257898801a1123f06ec9e08d0"
+    },
+    {
+      "name": "wtls.wasm",
+      "repo": "getwtp/wtls",
+      "version": "v0.1.1",
+      "bytes": 627808,
+      "sha256": "03bb85088c36a3bfea45a7393c2515869b65246c305d9033d3a70e23a0a1f024"
+    },
+    {
+      "name": "rewriter.wasm",
+      "repo": "getwtp/rewriter",
+      "version": "v0.1.1",
+      "bytes": 42271,
+      "sha256": "47f700a37943c552e1112d0c0375e120814a254cfa52efd59fecc1dd262f5749"
+    }
+  ]
+}

@@ -1,7 +1,17 @@
-# The deterministic gates on every push and pull request: the relay's codec,
-# policy and queue, the build (which fetches the pinned wasm and bundles the
-# service worker), and a check that what the Worker serves is actually there.
-# The browser gate is `npm test` locally — see the comment on its step.
+# Two jobs, split so a browser failure can never mask the deterministic ones.
+#
+#   relay-and-build  the relay's codec, policy and queue; then the build, which
+#                    verifies the pinned wasm against wasm-pins.json, bundles
+#                    the service worker and the shell, and proves what the
+#                    Worker serves is there. Fast, no browser, no network.
+#   browser-gate     the whole path in a real browser — shell, service worker,
+#                    wtp.wasm, wtls.wasm, rewriter.wasm, the Worker's relay —
+#                    against origins this job serves itself on 127.0.0.1. No
+#                    DNS, no third-party TLS, no rate limit, no origin that can
+#                    change under the runner.
+#
+# The pages that do need the public internet are the pre-release sweep:
+# `npm run test:sweep`, run by hand before a release and recorded in the README.
 name: ci
 
 on:
@@ -10,9 +20,9 @@ on:
   pull_request:
 
 jobs:
-  test:
+  relay-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,16 +32,58 @@ jobs:
       - run: npm ci
       - name: the relay's codec, policy and queue
         run: node --test test/wire.test.mjs
-      - name: build (fetch the pinned wasm, bundle the worker)
+      - name: build (verify the pinned wasm, bundle the worker and the shell)
         run: node build.mjs
-      # The browser gate drives the whole path against real origins, which on a
-      # shared runner means real network conditions and real DNS failures; it
-      # hung past the job timeout the first time it ran here. It stays a local
-      # command (`npm test`) until it has a runner it behaves on, and CI keeps
-      # the two things that are deterministic: the relay and the build.
-      - name: the shell and the service worker are in the build
+      - name: what the Worker serves is there, and it is the pinned wasm
         run: |
           test -f public/index.html
           test -f public/app.js
           test -f public/sw.js
-          node -e "const m=require('./public/wasm/manifest.json'); if (m.assets.length !== 3) process.exit(1); console.log(m.assets.map(a => a.name + ' ' + a.version + ' ' + a.sha256.slice(0, 12)).join(' | '))"
+          node -e "
+            const pins = require('./wasm-pins.json').assets;
+            const m = require('./public/wasm/manifest.json');
+            if (m.assets.length !== 3) process.exit(1);
+            for (const p of pins) {
+              const a = m.assets.find((asset) => asset.name === p.name);
+              if (!a || a.sha256 !== p.sha256 || a.version !== p.version) {
+                console.error(p.name + ': the built manifest does not match the pin');
+                process.exit(1);
+              }
+            }
+            console.log(m.assets.map((a) => a.name + ' ' + a.version + ' ' + a.sha256.slice(0, 12)).join(' | '));
+          "
+
+  browser-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The browser is pinned by playwright's version in package-lock.json, so
+      # the cache key moves only when that pin does.
+      - name: cache the pinned browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - name: install the pinned chromium
+        run: npx playwright install --with-deps chromium
+      - run: node build.mjs
+      - name: the browser gate, against origins this job serves itself
+        run: |
+          export CHROME="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          start=$(date +%s)
+          node test/gate.mjs
+          end=$(date +%s)
+          echo "browser gate: $((end - start)) s wall, chromium $($CHROME --version | sed 's/^[^0-9]*//'), on fixture origins served by the job" >> "$GITHUB_STEP_SUMMARY"
+      - name: keep the screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-gate-screenshots
+          path: test/.out
+          if-no-files-found: ignore

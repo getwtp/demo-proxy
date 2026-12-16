@@ -6,7 +6,10 @@
 // title and the back/forward stack stay truthful without asking the relay
 // anything.
 
-const DEFAULT_RELAY = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/wtp`;
+// build.mjs replaces __RELAY_URL__ from RELAY_URL; empty means this Worker's
+// own /wtp route.
+const RELAY_URL = typeof __RELAY_URL__ === "string" ? __RELAY_URL__ : "";
+const DEFAULT_RELAY = RELAY_URL || `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/wtp`;
 const DB_NAME = "demo-proxy";
 const DB_VERSION = 1;
 const STORE = "shell";
@@ -657,6 +660,9 @@ function openSettings() {
   el.settingsToggle.setAttribute("aria-expanded", "true");
   el.relayInput.value = state.settings.relay || "";
   el.relayInput.placeholder = DEFAULT_RELAY;
+  el.relayReset.textContent = RELAY_URL ? "Use this deployment's relay" : "Use this Worker's relay";
+  const defaultLine = document.getElementById("relay-default");
+  if (defaultLine) defaultLine.textContent = RELAY_URL || "this Worker's own /wtp route";
   renderDiagnostics();
   el.settingsClose.focus();
 }
@@ -678,7 +684,7 @@ function saveRelay(raw) {
   if (text === "") {
     state.settings.relay = "";
     postToWorker({ type: "config", relay: "" });
-    setRelayStatus(`Using this Worker's relay: ${DEFAULT_RELAY}`, "ok");
+    setRelayStatus(`Using ${RELAY_URL ? "this deployment's relay" : "this Worker's relay"}: ${DEFAULT_RELAY}`, "ok");
     saveState();
     return;
   }

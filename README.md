@@ -1,8 +1,8 @@
 # demo-proxy
 
-A browser shell over a [Wayfarer](../wayfarer) WTP relay, both on one Cloudflare Worker. Type an
-address, get a real page: tabs, back/forward, history, bookmarks, settings and diagnostics, with the
-proxied page rendered in the main area.
+A browser shell over a [Wayfarer](../wayfarer) WTP relay. Type an address, get a real page: tabs,
+back/forward, history, bookmarks, settings and diagnostics, with the proxied page rendered in the main
+area.
 
 It exists so a stranger can touch the transport in ten seconds instead of reading a protocol
 document. It is honest about what it carries — a published list of origins that actually load, and a
@@ -23,8 +23,8 @@ flowchart LR
   subgraph tab["the browser tab"]
     shell["shell<br/>chrome, tabs, history"] -->|"iframe /sw/&lt;url&gt;"| sw["service worker<br/>wtp.wasm, wtls.wasm, rewriter.wasm"]
   end
-  sw -->|"WTP over one WebSocket"| worker["Cloudflare Worker<br/>/wtp: WTP relay"]
-  worker -->|"cloudflare:sockets connect()"| origin["the origin"]
+  sw -->|"WTP over one WebSocket"| relay["a WTP relay<br/>this Worker's /wtp, or posthouse behind WSS"]
+  relay -->|"TCP connect()"| origin["the origin"]
 ```
 
 - **The shell** is static assets: `index.html`, `app.js`, `style.css`. It knows nothing about WTP.
@@ -32,113 +32,203 @@ flowchart LR
   request, runs the TLS 1.3 handshake in `wtls.wasm` for `https://`, rewrites URLs with
   `rewriter.wasm`, and answers with the origin's response. It is bundled into one classic script so it
   also installs on iOS Safari, which still has no module service workers.
-- **The Worker** is the relay and nothing else: `connect()` from `cloudflare:sockets` on one side, a
-  WebSocket carrying WTP on the other, bytes in the middle. It cannot read a page — for `https://`
-  it only ever carries ciphertext.
+- **The relay** carries bytes and nothing else: one TCP connection on one side, WTP over one
+  WebSocket on the other. This repository ships a Cloudflare Worker relay at `/wtp`, which is the
+  default when nothing else is configured. A `posthouse` relay on your own server is the same wire and
+  is what the production section below recommends.
 - **The engine is the wasm we already ship.** `wtp.wasm`, `wtls.wasm` and `rewriter.wasm` come from
-  their own repositories' releases, pinned by tag and recorded with a SHA-256 in
-  `public/wasm/manifest.json` at build time. Nothing here builds a sibling checkout.
+  their own repositories' releases, pinned by tag and by SHA-256 in `wasm-pins.json`. The build fetches
+  only those bytes and fails closed on anything else. Nothing here builds a sibling checkout.
 
-## What it is not
+## Gates: what runs where, and when
 
-- **Not a general-purpose web proxy.** The rewriter maps HTML attributes and CSS `url()`. A URL built
-  in JavaScript, a sign-in, a third origin — all of those break, and the pages that break that way are
-  named below rather than hidden.
-- **Not an anonymity tool.** The Worker sees every host you connect to and could log it; this build
-  logs dials to `console.log` for exactly that reason, so an operator cannot pretend otherwise.
-- **Not isolated.** The proxied page runs on the shell's own origin, because a service worker can only
-  answer requests the shell's origin makes. The JavaScript sandbox is v2 work and is not here, so a
-  page's scripts can reach the shell's DOM and storage. Do not sign into anything through it.
-- **Not posthouse.** The production relay is a Rust server. This is the Worker relay from
-  [getwtp/wayfarer-webssh](../wayfarer-webssh) — right for a single small app or a fallback endpoint,
-  wrong for many users: one Worker request holds at most six outbound sockets.
-- **Not WebTransport or UDP.** Workers has no WebTransport server and the browser face has no
-  `openUdp`. The carrier is always the WebSocket.
+Four commands. Two are the gates; one is the direct-drive of the app; the fourth is a pre-release
+sweep of the public web.
+
+| Command | What it drives | Network | Runs |
+|---|---|---|---|
+| `npm run test:wire` | the relay's codec, policy and queue — 14 tests, pure bytes | none | CI, every push and pull request |
+| `npm run test:gate` | the whole path in a real browser against **origins the gate serves itself on 127.0.0.1**: shell, service worker, `wtp.wasm`, `wtls.wasm`, `rewriter.wasm`, the Worker's 101 and relay | loopback only | CI, every push and pull request |
+| `npm test` | both of the above | loopback only | locally, the same thing CI runs |
+| `npm run test:sweep` | the 20-check sweep against **nine real public origins** and a real dead one | the public internet | before a release, by hand |
+| `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
+
+The browser gate is deterministic because it never leaves the machine: `test/fixtures.mjs` serves the
+origins, so there is no DNS to fail, no third-party TLS to expire, no rate limit, and no origin that
+can change shape between runs. What it asserts, all of it things a stranger would notice:
+
+- the shell boots on a new tab, and the service worker controls it;
+- the Worker's `101` echoes `wayfarer-transport`, or a browser would discard the socket;
+- a page renders through the relay, takes its title, and the address bar shows the target;
+- a root-absolute link, a CSS `url()` and an image are mapped into `/sw/` and still work when clicked,
+  while an external link and a relative one are left exactly as the origin sent them;
+- eight subresources through the relay's six-socket ceiling all load, because the relay queues the
+  seventh instead of hanging it;
+- a streamed body arrives whole and closes its WTP stream, and the next page still gets a socket;
+- a second tab, back/forward, a reload that restores both tabs, diagnostics with real byte counts, and
+  the theme control;
+- a refused connection is a named `connect` surface, and an untrusted TLS chain is a named `tls`
+  surface — never a white tab;
+- no uncaught exception in the shell.
+
+**Recorded wall time.** 27 checks, green. On the development machine (Windows, Chrome headless) the
+run takes **23 s** with a warm build and **48 s** when `wrangler dev` boots cold. In Actions the job
+has a 12-minute timeout and each run writes its own wall time into the job summary, so the number is
+read from the latest run rather than asserted here.
+
+**What the fixtures do not cover, and where it is covered instead.** A successful TLS 1.3 handshake
+with a *trusted* chain, and a third party's own quirks (a real `content-type`, a real redirect, a real
+CSP). `wtls.wasm` validates against `webpki-roots`, so a fixture certificate can never be trusted; the
+gate proves the handshake runs and rejects a self-signed chain as a named `tls` failure, and the sweep
+covers the successful case against real origins. That is the one assertion deliberately left out of
+the CI gate.
+
+**The sweep.** `npm run test:sweep` starts its own `wrangler dev`, drives real Chrome, and checks the
+same twenty things against `example.com`, `berkshirehathaway.com`, `wikipedia.org` and a `.invalid`
+name. It is a pre-release command on `main`, not a gate: a public origin having a bad afternoon is not
+a reason to block a pull request. Its last full run is recorded in
+[`client/known-origins.json`](client/known-origins.json) under `checked` — **2026-12-16**, 20/20 — and
+that list is the same list the sweep drives.
 
 ## Run it locally, no Cloudflare account
 
 ```sh
 npm install
-npm run dev            # builds public/ (fetches the pinned wasm), then wrangler dev
+npm run dev            # builds public/ (verifying the pinned wasm), then wrangler dev
 # open http://127.0.0.1:8787/
 ```
 
 `wrangler dev` runs the Worker, its `connect()` and the static assets on your machine, so the whole
 path — shell, service worker, relay, TLS, origin — is exercised without an account.
 
-To develop against a **local relay** instead of the Worker's `/wtp`:
+To point the shell at a **relay of your own** instead of this Worker's `/wtp`, either save it in
+Settings → Relay (per browser), or bake it into the build:
 
 ```sh
-# a reference relay (getwtp/wayfarer) on 8081
+RELAY_URL=wss://relay.example.com/wtp npm run build
+```
+
+```sh
+# a reference relay (getwtp/wayfarer) on 8081, for developing against a local relay
 (cd ../wayfarer/relay && npm install && node src/relay.mjs 8081 --allow-private)
 ```
 
-then open Settings → Relay and set `ws://127.0.0.1:8081`. A `posthouse` endpoint works the same way
-(`ws://host:port/wtp`); the shell treats any WTP relay as interchangeable, and only the default
-endpoint is this Worker's own.
+then set `ws://127.0.0.1:8081` in Settings → Relay. A `posthouse` endpoint works the same way
+(`wss://host/wtp`); the shell treats any WTP relay as interchangeable, and only the default endpoint is
+this Worker's own.
 
-```sh
-npm test               # wire + policy tests, then the browser gate (needs Chrome or Edge)
-npm run test:wire      # just the relay's codec and policy
-BASE=http://127.0.0.1:8787 npm run test:e2e   # against a server you already started
-```
+Screenshots from a gate run land in `test/.out/`.
 
-The browser gate starts its own `wrangler dev` on port 8790, drives real Chrome over the DevTools
-protocol, and writes screenshots to `test/.out/`. Twenty checks: a page renders, the tab takes its
-title, back and forward work, a second tab loads another origin, a reload restores both tabs and the
-active one, diagnostics carry real byte counts, the theme applies, more pages than the relay has
-sockets still load, a dead origin shows a named failure, the phone layout renders, and no uncaught
-exception is left in the shell.
+## Measured, and not measured
+
+The distinction matters more than any adjective in this file.
+
+**Measured, with the number and where it comes from:**
+
+| Fact | Number | Where it comes from |
+|---|---|---|
+| Relay codec, policy and queue | 14/14 tests | `npm run test:wire`, 0.9 s |
+| The whole path in a browser, against local fixtures | **27/27 checks, 23 s** | `npm run test:gate`, this machine, 2026-12-16 (48 s on a cold `wrangler dev` boot) |
+| The same path against nine real origins | 20/20 checks | `npm run test:sweep`, recorded in `client/known-origins.json` (`checked: 2026-12-16`) |
+| Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. |
+| Wasm this build ships | `wtp.wasm` 185 KiB, `wtls.wasm` 613 KiB, `rewriter.wasm` 41 KiB | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |
+
+**Not measured, with the procedure.** Worker CPU time on the free plan — and therefore whether this
+Worker can stay the relay at all:
+
+- **The number that decides it** is CPU time **per invocation**, against the free plan's **10 ms CPU
+  per invocation**. A WebSocket invocation is long-lived: it starts when the socket opens and ends when
+  it closes, so CPU accrues across the whole session rather than per page. That is the metric.
+- **Drive:** with `ALLOWED_HOSTS` pinned to the nine listed origins, load each of them once through the
+  shell in a fresh browser, letting each page's subresources finish, in one continuous relay session.
+  Note the start and end of the drive.
+- **Read:** Cloudflare dashboard → Workers & Pages → `demo-proxy` → Metrics → *CPU time per request*
+  (p50/p95/p99 and max) for the window around the drive, and the same numbers from the GraphQL
+  `workersInvocationsAdaptive` dataset (`quantiles.cpuTimeP50/75/99`, `sum.cpuTime`, `count`) if you
+  want them as a series. Read *errors* in the same window for `1102` (CPU exceeded).
+- **Pass line:** p95 CPU per invocation **at or below 5 ms**, i.e. half the ceiling with headroom, no
+  single invocation at 10 ms, and no `1102` in the window. State the measured p95 either way: "fits with
+  headroom" means *this* number against *that* ceiling, never a feeling.
+- **Also answered by the same run:** whether the free plan holds a long-lived relay at all — watch
+  whether the WebSocket invocation is cut off mid-drive and read the invocation's duration and status
+  for it.
+- **Status: not measured.** The Cloudflare account and its API token do not exist yet, so there is
+  nothing to measure. Nothing in this repository is deployed, and no number above is invented. The
+  procedure is written down so the measurement is one run when the account exists.
+
+## Production: two paths
+
+Both are supported by the same build; they differ in where the relay runs. **Pick one before
+deploying**, because it decides what to measure and what to configure.
+
+### Path B — the relay is yours (recommended)
+
+The shell is static files and the relay is a WebSocket endpoint anywhere, so the production shape is:
+
+1. Run [`posthouse`](https://github.com/getwtp/posthouse) on your own server, behind a TLS-terminating
+   proxy (Caddy or nginx) at `wss://relay.example.com/wtp`.
+2. Build the shell with that endpoint as its default:
+   `RELAY_URL=wss://relay.example.com/wtp npm run build`
+3. Publish `public/` anywhere static — a Worker's static assets, object storage, or the same server.
+
+Why it is the recommendation: it takes the six-socket ceiling out of the picture (that limit is the
+Worker's, not the protocol's), it puts rate limiting and origin policy where you already run
+infrastructure, and it costs nothing per page. The Worker's `/wtp` route stays in this repository as
+the fallback for a deployment with no relay of its own, which is also what makes `npm run dev` work
+with no account.
+
+With `RELAY_URL` set, the shell and the service worker both default to it; the Settings drawer still
+takes a per-browser override, and "Use this deployment's relay" clears it back to the configured one.
+`/api/info` on any relay still describes that relay's own policy.
+
+### Path A — free Workers, measured
+
+One free-plan Worker carries the relay and serves the shell, which is the cheapest possible demo: no
+server, no certificate, no DNS. It is plausible because the expensive work is in the browser — TLS 1.3
+in `wtls.wasm`, the rewriting in `rewriter.wasm` — and the Worker only relays bytes over one
+long-lived WebSocket.
+
+It is **not yet known to fit**, and the free plan's 10 ms CPU per invocation is the reason to check
+rather than assume. Run the procedure in "Measured, and not measured" above; if the p95 does not pass,
+Path B is the answer. **Status: not measured — blocked on the Cloudflare account token, here is the
+run.**
 
 ## Deploy
 
-One command, after a one-time setup:
+Production is not deployed. The deploy workflow — `wrangler deploy` on push to `main`, a preview
+environment on a pull request, and a clean skip without credentials — lands in the next pull request,
+in that order. What this tree guarantees today is the build: `node build.mjs` fetches only the wasm
+pinned in `wasm-pins.json`, refuses bytes that do not match its SHA-256, and writes
+`public/wasm/manifest.json` from the pins, so an image built from a commit is the same bytes every
+time.
+
+The manual path, for a person with a token in their shell:
 
 ```sh
-npx wrangler login          # or set CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID
 npm install
-npm run deploy
+CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
 ```
 
-The deploy checklist, exactly:
+## Worker limits
 
-1. **A Cloudflare account with Workers enabled.** This is built for **Workers Paid**: the free plan
-   allows 10 ms of CPU per request, and a TLS handshake plus a wasm client does not reliably fit in
-   that. Paid gives 30 s of CPU per request by default and 10,000 subrequests. I have not measured
-   free-plan CPU, so I will not claim it fails — I claim it is not the plan this was written for.
-2. **One of:** `wrangler login` (opens a browser), or `CLOUDFLARE_API_TOKEN` with *Workers Scripts:
-   Edit* (add *Workers Routes: Edit* if you want a custom domain, and *Account Settings: Read* if you
-   pass `account_id` explicitly). Put the account id in `wrangler.toml` under `account_id`, or let
-   wrangler infer it from the logged-in account.
-3. **`npm run deploy`.** It builds `public/` — fetching the three pinned wasm assets and recording
-   their digests — then uploads the Worker and the assets. First deploy takes about a minute.
-4. **Check it:** `curl https://<name>.<subdomain>.workers.dev/healthz` → `ok`, then
-   `curl .../api/info` → the relay's policy, then open the root URL and load `example.com`.
-5. **Optional:** a custom domain, via `routes = [{ pattern = "proxy.example.com", custom_domain =
-   true }]` in `wrangler.toml` (the zone must be in the same account), and `ALLOWED_HOSTS` to pin the
-   deployment to the origins the shell advertises.
+These are the platform's numbers, as documented by Cloudflare for Workers (checked December 2026), and
+what each one means for this app. Nothing in this table is an estimate of our own; where a number has
+not been measured against this app, it says so.
 
-There is no database, no KV, no Durable Object and no secret in this deployment. Nothing to migrate,
-nothing to rotate.
-
-## What the Worker limits actually cost
-
-These are the platform's numbers, from Cloudflare's own limits page, and what each one does to this
-app:
-
-| Limit | Value | What it costs us |
+| Limit | Value | What it means here |
 |---|---|---|
-| CPU per request | 10 ms free / 30 s paid (5 min max) | Per **request**: a Worker WebSocket session lasts as long as the tab and is not a series of invocations, so the clock that matters is CPU inside frame handling, which is a few hundred microseconds per frame. The plan that matters is the free plan's 10 ms, which a TLS handshake can exceed. |
-| Simultaneous outbound connections | **6 per request** | The sharpest limit. One WTP session may hold six origin sockets at once, so `MAX_STREAMS` defaults to 6 and the relay **queues** further `CONNECT`s (15 s, then `DEST_TIMEOUT`) instead of failing them. The browser's own pool is six over HTTP/1.1 and far higher over HTTP/2, so this is the real ceiling on a page with many assets. |
+| CPU per invocation | **10 ms free**, 30 s paid, 5 min max | The sharpest free-plan number, and **not measured for this app** — see the procedure above. A Worker WebSocket session is one invocation, so CPU accrues across its life rather than per page. Free-plan 10 ms is why Path B exists. |
+| Simultaneous outbound connections | **6 per request** | The other sharp number, and a documented platform fact. One WTP session may hold six origin sockets at once, so `MAX_STREAMS` defaults to 6 and the relay **queues** further `CONNECT`s (15 s, then `DEST_TIMEOUT`) instead of failing them. The browser gate proves eight subresources drain through it. This is the limit Path B removes. |
 | Memory | 128 MB per isolate | The relay holds at most a stream window (256 KiB) of unread bytes per stream plus its buffers; six streams is well under 2 MB. Nothing buffers a body in the Worker. |
-| Subrequests | 50 free / 10,000 paid | `connect()` sockets count. A page with more than 50 assets can exceed the free allowance; the paid allowance is far above what six sockets can use. |
+| Subrequests | 50 free / more on paid | `connect()` sockets count. A page with more than 50 assets can exceed the free allowance; the paid allowance is far above what six sockets can use. |
 | Worker size | 64 MiB | We ship 42 KiB of bundled service worker and ~840 KiB of wasm as static assets; nowhere near. |
 | Static asset file size | 25 MiB | `wtls.wasm` is 613 KiB. |
 | Request duration | No wall-clock limit while a WebSocket is active | A tab can stay open all day. An idle session is closed by the client when the tab unloads, not by the platform. |
 
 Two things follow. First, the six-socket ceiling is why the relay queues rather than refusing: a page
-that asks for twelve images should get them in two batches, not six failures. Second, a Worker is not
-a relay for many users — for that, run `posthouse` and point the shell's settings at it.
+that asks for twelve images should get them in two batches, not six failures. Second, a Worker is not a
+relay for many users — that is Path B, and it is why the shell says so in its settings drawer rather
+than burying it here.
 
 ## Coverage: what loads, and what does not
 
@@ -181,7 +271,9 @@ and the transport, so a reader can tell a broken delegate from a broken page.
 - `Ctrl`/`⌘` + `T` (new tab), `W` (close), `L` (address bar), `R` (reload), `Shift+R` (reload and
   reopen the relay session), `D` (bookmark), `,` (settings), `Shift+T` (reopen closed), `1`–`9`
   (switch), `Alt+←/→` (back/forward). Tabs are a real tablist: arrows move, Delete closes.
-- Settings is a side drawer, never a modal: the address bar stays usable and in the focus order.
+- Settings is a side drawer, never a modal: the address bar stays usable and in the focus order. It
+  names the relay this build defaults to, takes an override, and says in one sentence what the
+  Worker's CPU and socket ceilings mean for this endpoint.
 - Diagnostics show the carrier, the protocol version, the status, bytes up and down, connect time,
   first byte, completion and what the rewriter did, for the current page. The numbers come from the
   service worker's own accounting, not from a guess.
@@ -202,25 +294,44 @@ and the transport, so a reader can tell a broken delegate from a broken page.
 | `client/sw.js` | The service worker: `/sw/<url>`, TLS, rewriting, cookie jar, diagnostics, failure pages. |
 | `client/{wtp,tls,channel,body,jar,rewrite}.js` | The browser's wasm faces and the request path, from `getwtp/wayfarer`'s `browser/`. |
 | `client/{index.html,app.js,style.css}` | The shell. |
-| `client/known-origins.json` | The verified origin list. |
-| `build.mjs` | Fetches the pinned wasm, bundles the service worker, copies the shell into `public/`. |
-| `test/wire.test.mjs` | Codec, policy and queue tests. `node --test`. |
-| `test/e2e.mjs` | The browser gate, with screenshots. |
+| `client/known-origins.json` | The verified origin list, and when it was last checked. |
+| `wasm-pins.json` | The three wasm assets, pinned by release tag and SHA-256. The build's fail-closed input. |
+| `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies `RELAY_URL`. |
+| `test/fixtures.mjs` | The origins the browser gate serves itself, on 127.0.0.1: plain, TLS and refused. |
+| `test/gate.mjs` | The CI browser gate: the whole path against those fixtures. Deterministic. |
+| `test/e2e.mjs` | The pre-release sweep: the same path against nine real origins. |
 | `test/cdp.mjs` | Headless Chrome over the DevTools protocol, no dependencies. |
+| `.github/workflows/ci.yml` | Two jobs: `relay-and-build`, and `browser-gate`. |
+| `.github/workflows/deploy.yml` | Deploy on push, preview on a pull request, skip without credentials. |
 
 ## Security and abuse surface
 
 - The relay dials only ports in `ALLOWED_PORTS` (default 443 and 80) and refuses loopback, private,
   link-local, metadata and `.internal`/`.local` names, so it is not a way into the network its operator
   runs on. It does not resolve names itself; the platform does.
+  `ALLOW_PRIVATE_HOSTS` waives that refusal for the browser gate's loopback fixtures only; a deployed
+  Worker must never set it, and `/api/info` reports it if one does.
 - `ALLOWED_HOSTS` pins a deployment to a list (suffix matching, `*.example.com` for a wildcard). A
   public demo should pin it.
 - There is no authentication. Rate limiting belongs to Cloudflare: a WAF rate-limiting rule on `/wtp`
   per IP, or a Workers rate-limiting binding, is the intended place for it. This app does not pretend
-  to have one.
+  to have one — and Path B puts that control on your own server, which is one more reason to prefer it.
 - The page is not sandboxed from the shell (see "What it is not"). The iframe carries
   `referrerpolicy="no-referrer"` and a sandbox that blocks top navigation, but that is a guard rail,
   not isolation.
+
+## What it is not
+
+- **Not a general-purpose web proxy.** The rewriter maps HTML attributes and CSS `url()`. A URL built
+  in JavaScript, a sign-in, a third origin — all of those break, and the pages that break that way are
+  named above rather than hidden.
+- **Not an anonymity tool.** The relay sees every host you connect to and could log it; this build
+  logs dials to `console.log` for exactly that reason, so an operator cannot pretend otherwise.
+- **Not isolated.** The proxied page runs on the shell's own origin, because a service worker can only
+  answer requests the shell's origin makes. The JavaScript sandbox is v2 work and is not here, so a
+  page's scripts can reach the shell's DOM and storage. Do not sign into anything through it.
+- **Not WebTransport or UDP.** Workers has no WebTransport server and the browser face has no
+  `openUdp`. The carrier is always the WebSocket.
 
 ## Licence
 

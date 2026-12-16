@@ -19,7 +19,11 @@ import { plainChannel, secureChannel } from "./channel.js";
 import { PREFIX, mapUrl, mapRefresh, mapBody, targetOf } from "./rewrite.js";
 
 const BUILD = "0.1.0";
-const DEFAULT_RELAY = `${self.location.protocol === "https:" ? "wss:" : "ws:"}//${self.location.host}/wtp`;
+// build.mjs replaces __RELAY_URL__ from RELAY_URL; empty means this Worker's
+// own /wtp route, which is the fallback for a deployment with no relay of its
+// own (see README, "Production: two paths").
+const RELAY_URL = typeof __RELAY_URL__ === "string" ? __RELAY_URL__ : "";
+const DEFAULT_RELAY = RELAY_URL || `${self.location.protocol === "https:" ? "wss:" : "ws:"}//${self.location.host}/wtp`;
 
 const encoder = new TextEncoder();
 const jar = createJar();
