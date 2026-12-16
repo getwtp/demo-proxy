@@ -32,3 +32,19 @@ MAX_CONNECTS = "256"
 # dial loopback and private addresses, and only the browser gate's loopback
 # fixtures set it (the generated config `test/gate.mjs` writes for its run). A deployed Worker
 # with it set is a way into its operator's network; `/api/info` reports it.
+
+# The preview environment `wrangler deploy --env preview` publishes on a pull
+# request. It is the same Worker under a different name, so a pull request can
+# be opened before anyone decides what production is.
+[env.preview]
+name = "demo-proxy-preview"
+
+[env.preview.assets]
+directory = "./public"
+binding = "ASSETS"
+
+[env.preview.vars]
+ALLOWED_PORTS = "443,80"
+ALLOWED_HOSTS = ""
+MAX_STREAMS = "6"
+MAX_CONNECTS = "256"
