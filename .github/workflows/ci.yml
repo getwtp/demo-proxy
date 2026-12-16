@@ -1,0 +1,33 @@
+# Both gates on every push and pull request. The e2e gate drives the Chrome that
+# the ubuntu runner already has, and starts its own `wrangler dev`, so this runs
+# the whole path — shell, service worker, relay, TLS, origin — with no account.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: the relay's codec, policy and queue
+        run: node --test test/wire.test.mjs
+      - name: build (fetch the pinned wasm, bundle the worker)
+        run: node build.mjs
+      - name: a real browser through the whole path
+        run: node test/e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: test/.out
+          if-no-files-found: warn
