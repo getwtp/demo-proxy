@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { launchBrowser, openPage, poll, sleep } from "./cdp.mjs";
 import { startFixtures } from "./fixtures.mjs";
+import { killListener } from "./teardown.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "test", ".out");
@@ -78,7 +79,9 @@ function stopServer() {
         process.kill(pid, "SIGTERM");
       } catch {}
     }
-    spawn("sh", ["-c", "lsof -ti tcp:" + port + " | xargs -r kill -9"], { stdio: "ignore" });
+    // Awaited, and listener-only: an unfiltered sweep killed this process on a
+    // run that had already printed 33/33. See test/teardown.mjs.
+    killListener(port);
   }
   cleanupStrays();
 }
