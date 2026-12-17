@@ -395,6 +395,21 @@ quote was checked there.
   Worker must never set it, and `/api/info` reports it if one does.
 - `ALLOWED_HOSTS` pins a deployment to a list (suffix matching, `*.example.com` for a wildcard). A
   public demo should pin it.
+
+### Pinned origins
+
+`wrangler.toml` pins `ALLOWED_HOSTS` to the nine origins `client/known-origins.json` advertises, and to
+nothing else. The list is the complete set of hosts observed being dialed while all nine were loaded
+through this Worker in a fresh browser each: none of those pages fetched a subresource from a host of
+its own, so there is no subresource entry to add and no wildcard to widen.
+
+In practice pinning is a posture, not a filter anyone tunes at runtime. Adding an origin later is an
+edit to `wrangler.toml` and a redeploy; until that ships, a page that reaches for a host off the list
+gets a refusal with a name on it — the relay answers the `CONNECT` with `BLOCKED_BY_POLICY` and
+"`<host>` is not on this relay's host list", which the shell renders as that sentence rather than as a
+half-loaded page. Check the live list with `curl https://<worker>/api/info`: `policy.hosts` is what the
+running Worker believes, not what the repository says.
+
 - There is no authentication. Rate limiting belongs to Cloudflare: a WAF rate-limiting rule on `/wtp`
   per IP, or a Workers rate-limiting binding, is the intended place for it. This app does not pretend
   to have one — and Path B puts that control on your own server, which is one more reason to prefer it.
