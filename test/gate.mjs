@@ -475,7 +475,9 @@ async function main() {
     const refused = await poll(
       page,
       frameProbe,
-      (v) => v.framePath.includes(`127.0.0.1:${fixtures.refusedPort}/`) && Boolean(v.error),
+      // The frame's path holds the target percent-encoded, so the port has to be
+      // looked for in that form.
+      (v) => v.framePath.includes(encodeURIComponent(`127.0.0.1:${fixtures.refusedPort}/`)) && Boolean(v.error),
       45_000,
     ).catch((error) => ({ error: null, bodyText: error.message }));
     check("a refused connection shows a named failure surface", Boolean(refused.error), String(refused.error));
@@ -493,7 +495,7 @@ async function main() {
     const tls = await poll(
       page,
       frameProbe,
-      (v) => v.framePath.includes(`127.0.0.1:${fixtures.tls.port}/`) && Boolean(v.error),
+      (v) => v.framePath.includes(encodeURIComponent(`127.0.0.1:${fixtures.tls.port}/`)) && Boolean(v.error),
       45_000,
     ).catch((error) => ({ error: null, bodyText: error.message }));
     check("an untrusted TLS chain is a named tls failure", tls.error === "tls", String(tls.error));
