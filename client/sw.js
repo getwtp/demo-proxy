@@ -18,7 +18,7 @@ import { decoderFor, bodyType, readBody, concatAll } from "./body.js";
 import { createJar } from "./jar.js";
 import { plainChannel, secureChannel } from "./channel.js";
 import { PREFIX, mapUrl, mapRefresh, mapBody } from "./rewrite.js";
-import { BIND, BOUND, createTokens } from "./token.js";
+import { BIND, BOUND, TTL_MS, createTokens } from "./token.js";
 import { targetFor, refusal } from "./proxy-url.js";
 import { REQUEST_CAP, HOP_BY_HOP, isCarryable, notCarried, tooLarge, readRequest, requestHead } from "./request.js";
 
@@ -58,7 +58,7 @@ self.addEventListener("message", (event) => {
     event.source?.postMessage(statusMessage());
   }
   if (data.type === BIND) {
-    const answer = bindOrigin(event.source, data.target ?? data.origin);
+    const answer = bindOrigin(event.source, data.target ?? data.origin, data.ttl);
     const port = event.ports && event.ports[0];
     if (port) port.postMessage(answer);
     else event.source?.postMessage(answer);
@@ -69,7 +69,7 @@ self.addEventListener("message", (event) => {
 // is the check that matters: under /sw/ it is somebody else's page. It has to be
 // a top-level window as well, which is what keeps a page from laundering the same
 // request through a worker client of its own.
-function bindOrigin(source, target) {
+function bindOrigin(source, target, ttl) {
   let asked = null;
   try {
     asked = source ? new URL(source.url) : null;
@@ -88,7 +88,10 @@ function bindOrigin(source, target) {
   if (wanted.protocol !== "http:" && wanted.protocol !== "https:") {
     return { type: BOUND, ok: false, reason: "bad-origin" };
   }
-  const minted = tokens.mint(wanted);
+  // A shell may ask for a shorter window than the default — that is how the
+  // expiry answer is reachable in a test instead of an hour later. It can only
+  // shorten its own token, and it cannot ask at all from under /sw/.
+  const minted = tokens.mint(wanted, Number.isFinite(ttl) ? Math.max(1000, Math.min(ttl, TTL_MS)) : undefined);
   return {
     type: BOUND,
     ok: true,
