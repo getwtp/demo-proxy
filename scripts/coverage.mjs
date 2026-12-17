@@ -291,6 +291,26 @@ const limitsSection = `
             })}
           </div>
           <div>
+            <dt class="label">Boundary</dt>
+            ${claim({
+              id: "token-boundary",
+              tag: "dd",
+              text:
+                "A proxied document is bound to one origin by a token the worker mints for it. A request under " +
+                "/sw/ with no token, an expired one, or one minted for another origin is refused with a named " +
+                "phase before any cookie is attached, so a page served from one site cannot use this shell to " +
+                "reach another. What it does not do: a page served here still runs on this origin, so it can " +
+                "read this origin's storage and reach the other tabs. Point this shell at a site you would not " +
+                "otherwise run on a trusted origin only with that in mind.",
+              source: external({
+                repo: "getwtp/wayfarer",
+                commit: "95847271665553a3ab263e01243d5d43e90c8169",
+                file: "browser/proxy-url.js",
+                quote: "the proxy token is bound to a different origin",
+              }),
+            })}
+          </div>
+          <div>
             <dt class="label">Other origins</dt>
             ${claim({
               id: "cross-origin",
