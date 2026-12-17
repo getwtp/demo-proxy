@@ -16,11 +16,12 @@ enabled = true
 # through our address.
 ALLOWED_PORTS = "443,80"
 
-# Empty means any public host. This deployment is pinned to the nine origins the
+# Empty means any public host. This deployment is pinned to the seven origins the
 # shell advertises, which is also the complete set of hosts observed being dialed
-# while all nine loaded through this Worker: no page fetched a subresource from a
-# host of its own, so nothing wider is pinned. See README, "Pinned origins".
-ALLOWED_HOSTS = "example.com,www.berkshirehathaway.com,www.gov.uk,www.wikipedia.org,news.ycombinator.com,web.dev,www.w3schools.com,httpbingo.org,jsonplaceholder.typicode.com"
+# while all seven loaded through this Worker: no page fetched a subresource from a
+# host of its own, so nothing wider is pinned. The two origins that list keeps
+# separately do not work through a Workers relay at all. See README, "Pinned origins".
+ALLOWED_HOSTS = "www.berkshirehathaway.com,www.gov.uk,www.wikipedia.org,news.ycombinator.com,web.dev,www.w3schools.com,httpbingo.org"
 
 # Concurrent streams one WebSocket session may hold. Workers allows six
 # simultaneous outbound connections per request, so this is the platform's

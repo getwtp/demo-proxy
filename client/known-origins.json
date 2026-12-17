@@ -1,14 +1,8 @@
 {
   "checked": "2026-12-16",
   "method": "Each entry was loaded through this shell, its service worker and its Worker relay, in headless Chrome on the development machine, and the page's title, text and images read back from the frame. Nothing is on this list because it ought to work.",
-  "note": "The rewriter maps HTML attributes and CSS url(). Anything that builds URLs in JavaScript, needs a sign-in, or leans on a third origin breaks, and sites checked on 2026-12-16 that did not survive are named in the README rather than kept here: developer.mozilla.org and bbc.com navigate themselves out of the prefix, scotthelme.co.uk likewise, and squoosh.app and webglreport.com refused the TLS 1.3 handshake from wtls.wasm.",
+  "note": "The rewriter maps HTML attributes and CSS url(). Anything that builds URLs in JavaScript, needs a sign-in, or leans on a third origin breaks, and sites checked on 2026-12-16 that did not survive are named in the README rather than kept here: developer.mozilla.org and bbc.com navigate themselves out of the prefix, scotthelme.co.uk likewise, and squoosh.app and webglreport.com refused the TLS 1.3 handshake from wtls.wasm. Two entries that were verified on 2026-12-16 are not in this list: example.com and jsonplaceholder.typicode.com load through a relay but not through a Workers one, because Cloudflare blocks outbound TCP to its own ranges. They are kept under notCarriedByAWorkersRelay with the addresses and the failure that were measured on 2026-12-17.",
   "origins": [
-    {
-      "name": "example.com",
-      "url": "https://example.com/",
-      "kind": "document",
-      "note": "The minimal page. One heading, one link, nothing else to blame."
-    },
     {
       "name": "Berkshire Hathaway",
       "url": "https://www.berkshirehathaway.com/",
@@ -50,12 +44,31 @@
       "url": "https://httpbingo.org/forms/post",
       "kind": "endpoint",
       "note": "A form that posts and shows what arrived, multipart included."
+    }
+  ],
+  "notCarriedByAWorkersRelay": [
+    {
+      "name": "example.com",
+      "url": "https://example.com/",
+      "kind": "document",
+      "note": "The minimal page. One heading, one link, nothing else to blame.",
+      "addresses": [
+        "104.20.23.154",
+        "172.66.147.243"
+      ],
+      "failure": "Stream was cancelled",
+      "checked": "2026-12-17",
+      "why": "Cloudflare does not allow a Worker to open outbound TCP to Cloudflare's own ranges, and this destination is Cloudflare-proxied: the dial returns a socket and the first read or write ends it. A self-hosted relay is not subject to that rule, so this is a limit of the Workers relay and not of the proxy."
     },
     {
       "name": "jsonplaceholder",
       "url": "https://jsonplaceholder.typicode.com/todos/1",
       "kind": "endpoint",
-      "note": "A JSON body that never changes, so a diff means us."
+      "note": "A JSON body that never changes, so a diff means us.",
+      "addresses": [],
+      "failure": "Stream was cancelled",
+      "checked": "2026-12-17",
+      "why": "Cloudflare does not allow a Worker to open outbound TCP to Cloudflare's own ranges, and this destination is Cloudflare-proxied: the dial returns a socket and the first read or write ends it. A self-hosted relay is not subject to that rule, so this is a limit of the Workers relay and not of the proxy."
     }
   ]
 }

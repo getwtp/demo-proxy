@@ -80,7 +80,7 @@ const generated = `
         })}
       </header>`;
 
-// ---- the nine verified origins ---------------------------------------------
+// ---- the verified origins the shell advertises ---------------------------------------------
 
 const originsSection = `
       <section id="origins">
