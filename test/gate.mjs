@@ -275,17 +275,23 @@ async function main() {
     check("a fixture origin parses and renders through the relay", first.title === "Fixture Home", first.title);
     check("the tab takes the page's title", first.tabTitle === "Fixture Home", first.tabTitle);
     check("the address bar shows the target, not /sw/", first.address === `${fixtures.plain.origin}/`, first.address);
+    // The frame is one the worker minted a token for: /sw/<token>/<one encoded
+    // segment holding the whole target>.
+    const token = first.framePath.split("/")[2] ?? "";
+    const at = `/sw/${token}/`;
     check(
       "the frame is a /sw/ request the service worker answered",
-      first.framePath.startsWith(`/sw/${fixtures.plain.origin}/`),
+      first.framePath.startsWith(at) &&
+        first.framePath.slice(at.length) === encodeURIComponent(`${fixtures.plain.origin}/`),
       first.framePath,
     );
+    check("the frame's URL carries a minted token, not the target as segments", /^wt1_[0-9a-f]{32}\.[\w-]+$/.test(token), token);
     await shot(page, "gate-01-home");
 
     // The request-body path through this shell: a POST whose bytes the origin
     // echoes back, a HEAD with no body, and a body past the 1 MiB bound refused
     // at the page with the sentence, never truncated upstream.
-    const echoUrl = `/sw/${fixtures.plain.origin}/echo`;
+    const echoUrl = `${at}${encodeURIComponent(`${fixtures.plain.origin}/echo`)}`;
     const posted = await page.evaluate(`(async () => {
       const answer = await fetch(${JSON.stringify(echoUrl)}, {
         method: 'POST',
@@ -338,7 +344,7 @@ async function main() {
     const origin = fixtures.plain.origin;
     check(
       "a root-absolute link stays inside the prefix",
-      rewritten.deep === `/sw/${origin}/deep/next`,
+      rewritten.deep === `${at}${origin}/deep/next`,
       rewritten.deep,
     );
     check(
@@ -349,7 +355,7 @@ async function main() {
     check("a relative link is left alone", rewritten.relative === "relative.html", rewritten.relative);
     check(
       "a CSS url() is mapped into the prefix",
-      rewritten.background.includes(`/sw/${origin}/img/bg.png`),
+      rewritten.background.includes(`${at}${origin}/img/bg.png`),
       rewritten.background,
     );
     check("a prefixed image loads", rewritten.pixel > 0, String(rewritten.pixel));

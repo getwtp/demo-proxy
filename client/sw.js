@@ -1,11 +1,12 @@
 // The service worker: the browser's side of the proxy, and the only place that
 // owns the network.
 //
-// A request under /sw/<absolute target url> is decoded back to a target, carried
-// over a WTP stream through the relay — raw for http://, wrapped in TLS 1.3 from
-// wtls.wasm for https:// — and answered with the origin's response. Nothing in
-// this file reads a page: the URLs that point at the target are mapped instead
-// of copied, and the shell owns the chrome, the history and the address bar.
+// A request under /sw/<token>/<target> is decoded back to a target the token is
+// bound to, carried over a WTP stream through the relay — raw for http://,
+// wrapped in TLS 1.3 from wtls.wasm for https:// — and answered with the
+// origin's response. Nothing in this file reads a page: the URLs that point at
+// the target are mapped instead of copied, and the shell owns the chrome, the
+// history and the address bar.
 //
 // Two things here are not in wayfarer's reference worker, and both exist because
 // this one is a product: a relay endpoint the shell can change at runtime, and
@@ -16,7 +17,9 @@ import { RelaySession } from "./wtp.js";
 import { decoderFor, bodyType, readBody, concatAll } from "./body.js";
 import { createJar } from "./jar.js";
 import { plainChannel, secureChannel } from "./channel.js";
-import { PREFIX, mapUrl, mapRefresh, mapBody, targetOf } from "./rewrite.js";
+import { PREFIX, mapUrl, mapRefresh, mapBody } from "./rewrite.js";
+import { BIND, BOUND, createTokens } from "./token.js";
+import { targetFor, refusal } from "./proxy-url.js";
 import { REQUEST_CAP, HOP_BY_HOP, isCarryable, notCarried, tooLarge, readRequest, requestHead } from "./request.js";
 
 const BUILD = "0.1.0";
@@ -28,6 +31,7 @@ const DEFAULT_RELAY = RELAY_URL || `${self.location.protocol === "https:" ? "wss
 
 const encoder = new TextEncoder();
 const jar = createJar();
+const tokens = createTokens();
 
 let config = { relay: DEFAULT_RELAY };
 const configReady = loadConfig();
@@ -53,7 +57,40 @@ self.addEventListener("message", (event) => {
   if (data.type === "status") {
     event.source?.postMessage(statusMessage());
   }
+  if (data.type === BIND) {
+    const answer = bindOrigin(event.source, data.target ?? data.origin);
+    const port = event.ports && event.ports[0];
+    if (port) port.postMessage(answer);
+    else event.source?.postMessage(answer);
+  }
 });
+
+// Only the shell asks. A proxied page shares this origin, so the client's own URL
+// is the check that matters: under /sw/ it is somebody else's page. It has to be
+// a top-level window as well, which is what keeps a page from laundering the same
+// request through a worker client of its own.
+function bindOrigin(source, target) {
+  let asked = null;
+  try {
+    asked = source ? new URL(source.url) : null;
+  } catch {
+    asked = null;
+  }
+  if (!source || source.frameType !== "top-level" || !asked || asked.pathname.startsWith(PREFIX)) {
+    return { type: BOUND, ok: false, reason: "not-the-shell" };
+  }
+  let wanted;
+  try {
+    wanted = new URL(String(target));
+  } catch {
+    return { type: BOUND, ok: false, reason: "bad-origin" };
+  }
+  if (wanted.protocol !== "http:" && wanted.protocol !== "https:") {
+    return { type: BOUND, ok: false, reason: "bad-origin" };
+  }
+  const minted = tokens.mint(wanted);
+  return { type: BOUND, ok: true, token: minted.token, origin: minted.origin, expires: minted.expires };
+}
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
@@ -62,7 +99,7 @@ self.addEventListener("fetch", (event) => {
   // is the one failure this shell refuses to show: it says nothing. Answer with
   // the reason instead, in the same surface a failed page uses.
   event.respondWith(
-    proxy(event.request, url).catch((error) =>
+    proxy(event.request).catch((error) =>
       failure("relay", `the service worker itself failed: ${error?.stack ?? error}`, null),
     ),
   );
@@ -176,14 +213,23 @@ async function saveConfig() {
 
 // ---- the proxy itself -------------------------------------------------------
 
-async function proxy(request, url) {
+async function proxy(request) {
   await configReady;
-  const target = targetOf(request.url);
-  if (!target) return failure("address", "That is not a URL this shell can proxy.", null);
-  if (target.protocol !== "http:" && target.protocol !== "https:") {
-    return failure("address", `${target.protocol} is not a scheme this proxy carries.`, target);
+  const url = new URL(request.url);
+  const parsed = targetFor(url.pathname, url.search, tokens);
+  if (!parsed.ok) {
+    if (parsed.phase === "bad-url") return failure("address", "That is not a URL this shell can proxy.", null);
+    if (parsed.phase === "bad-scheme") {
+      return failure("address", `${parsed.scheme} is not a scheme this proxy carries.`, null);
+    }
+    if (parsed.phase !== "outside") return refusal(parsed.phase);
+    return failure("address", "That is not a URL this shell can proxy.", null);
   }
+  const { target, prefix, token } = parsed;
   if (!isCarryable(request.method)) return notCarried(request.method);
+  // Where the document is, for the URLs it leaves relative. Only a navigation
+  // moves it.
+  if (request.mode === "navigate") tokens.navigate(token, target);
 
   const secure = target.protocol === "https:";
   const port = Number(target.port || (secure ? 443 : 80));
@@ -256,14 +302,16 @@ async function proxy(request, url) {
   try {
     const body = carried.bytes ?? new Uint8Array(0);
     const head = requestHead(request, target, {
-      cookie: jar.headerFor(target.hostname, target.pathname),
+      // The jar answers for the origin the token is bound to — which is this
+      // target's origin only because the check above said so.
+      cookie: jar.headerFor(target.origin, target.pathname),
       length: body.length,
       userAgent: `wayfarer-demo-proxy/${BUILD}`,
     });
     await counted.write(encoder.encode(head));
     if (body.length > 0) await counted.write(body);
-    const { status, statusText, headers, framing, cookies, first } = await readHead(counted, target);
-    jar.store(target.hostname, cookies);
+    const { status, statusText, headers, framing, cookies, first } = await readHead(counted, target, prefix);
+    jar.store(target.origin, cookies);
     const connectMs = Math.round(performance.now() - started);
     const firstByteMs = Math.round(performance.now() - started);
 
@@ -288,7 +336,7 @@ async function proxy(request, url) {
       const body = await readBody(counted, framing, first);
       if (body.done) {
         const rewriteStart = performance.now();
-        const mapped = await mapBody(type, concatAll(body.queue), target).catch((err) => {
+        const mapped = await mapBody(type, concatAll(body.queue), target, prefix).catch((err) => {
           console.warn(`${target}: ${err.message}`);
           counters.rewrite = `skipped: ${err.message}`;
           return null;
@@ -357,7 +405,7 @@ function concat(a, b) {
   return out;
 }
 
-async function readHead(channel, target) {
+async function readHead(channel, target, prefix) {
   let buf = new Uint8Array(0);
   for (;;) {
     const chunk = await channel.read();
@@ -366,13 +414,13 @@ async function readHead(channel, target) {
     const at = findHeadEnd(buf);
     if (at >= 0) {
       const text = new TextDecoder("latin1").decode(buf.subarray(0, at));
-      return { ...parseHead(text, target), first: buf.subarray(at + 4) };
+      return { ...parseHead(text, target, prefix), first: buf.subarray(at + 4) };
     }
     if (buf.length > 65_536) throw new Error("the response headers were larger than 64 KiB");
   }
 }
 
-function parseHead(text, target) {
+function parseHead(text, target, prefix) {
   const lines = text.split("\r\n");
   const m = /^HTTP\/1\.[01] (\d{3})(?: (.*))?$/.exec(lines[0]);
   if (!m) throw new Error("the origin's status line was not HTTP/1.x");
@@ -398,9 +446,9 @@ function parseHead(text, target) {
     headers.append(name, value);
   }
   const location = headers.get("location");
-  if (location !== null) headers.set("location", mapUrl(location, target));
+  if (location !== null) headers.set("location", mapUrl(location, target, prefix));
   const refresh = headers.get("refresh");
-  if (refresh !== null) headers.set("refresh", mapRefresh(refresh, target));
+  if (refresh !== null) headers.set("refresh", mapRefresh(refresh, target, prefix));
   return { status, statusText, headers, framing, cookies };
 }
 

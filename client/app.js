@@ -1,10 +1,12 @@
 // The shell: chrome, tabs, history, settings, and the one frame that matters.
 //
-// The proxied page lives in an iframe on this origin at /sw/<absolute url>, so
-// the service worker can answer its requests. That also means the shell can read
-// the frame's own location, title and DOM — which is how the address bar, the tab
-// title and the back/forward stack stay truthful without asking the relay
-// anything.
+// The proxied page lives in an iframe on this origin at /sw/<token>/<target>, so
+// the service worker can answer its requests. The token is the worker's
+// permission for the one document the tab is opening — this shell asks for it
+// before it sets the frame, and a page served through it cannot ask for another.
+// That also means the shell can read the frame's own location, title and DOM —
+// which is how the address bar, the tab title and the back/forward stack stay
+// truthful without asking the relay anything.
 
 // build.mjs replaces __RELAY_URL__ from RELAY_URL; empty means this Worker's
 // own /wtp route.
@@ -16,6 +18,13 @@ const STORE = "shell";
 const MAX_HISTORY = 400;
 const MAX_TABS = 24;
 const PREFIX = "/sw/";
+
+// The URL a frame is given: the token the worker minted for this document, then
+// the whole target as one percent-encoded segment, so a relative URL inside the
+// page can only move within its own token.
+const proxyUrl = (token, url) => `${PREFIX}${token}/${encodeURIComponent(url)}`;
+
+import { bindOrigin } from "./bind.js";
 
 const el = {
   tabs: document.getElementById("tabs"),
@@ -139,10 +148,18 @@ function normalizeAddress(raw) {
   }
 }
 
-function targetOf(pathname, search = "") {
+// What the frame is showing, read back from its own path: the token segment is
+// the shell's, and the segment after it is either a whole target or a URL the
+// page left relative, resolved against where the tab already is.
+function targetOf(pathname, search = "", fallback = null) {
   if (!pathname.startsWith(PREFIX)) return null;
+  const rest = pathname.slice(PREFIX.length);
+  const cut = rest.indexOf("/");
+  if (cut <= 0) return null;
   try {
-    return new URL(decodeURIComponent(pathname.slice(PREFIX.length)) + search).toString();
+    const tail = decodeURIComponent(rest.slice(cut + 1)) + search;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(tail)) return new URL(tail).toString();
+    return new URL(tail, fallback ?? location.href).toString();
   } catch {
     return null;
   }
@@ -406,8 +423,18 @@ function newTab({ focus = true } = {}) {
 
 // ---- navigation ------------------------------------------------------------
 
-function load(tab, url, { mode = "push", replace = false } = {}) {
+async function load(tab, url, { mode = "push", replace = false } = {}) {
   if (!url) return;
+  // One document, one token: the worker mints it for this target, and the frame
+  // is only ever given a URL this tab holds the permission for.
+  const bound = await bindOrigin(url);
+  if (!bound.ok) {
+    setStatus(`This shell cannot open ${hostOf(url)}: ${bound.reason}`, 8000);
+    tab.error = "address";
+    updateTabNode(tab);
+    return;
+  }
+  tab.token = bound.token;
   tab.loading = true;
   tab.error = null;
   if (mode === "push") {
@@ -419,7 +446,7 @@ function load(tab, url, { mode = "push", replace = false } = {}) {
   syncPane(tab);
   updateTabNode(tab);
   syncChrome(tab);
-  tab.frame.src = `${PREFIX}${url}`;
+  tab.frame.src = proxyUrl(tab.token, url);
   saveState();
 }
 
@@ -449,7 +476,7 @@ function onFrameLoad(tab) {
   }
   if (!loc.pathname.startsWith(PREFIX)) return;
 
-  const target = targetOf(loc.pathname, loc.search);
+  const target = targetOf(loc.pathname, loc.search, tab.url);
   tab.loading = false;
   if (!target) {
     tab.error = "address";
@@ -482,10 +509,10 @@ function pickIcon(tab, doc) {
     const href = link?.getAttribute("href");
     if (href) {
       const absolute = new URL(href, tab.url);
-      if (absolute.origin === originOf(tab.url)) icon = `${PREFIX}${absolute.toString()}`;
+      if (absolute.origin === originOf(tab.url) && tab.token) icon = proxyUrl(tab.token, absolute.toString());
     }
   } catch {}
-  if (!icon && tab.url) icon = `${PREFIX}${originOf(tab.url)}/favicon.ico`;
+  if (!icon && tab.url && tab.token) icon = proxyUrl(tab.token, `${originOf(tab.url)}/favicon.ico`);
   tab.icon = icon;
   tab.iconEl.onload = () => tab.node.classList.add("has-icon");
   tab.iconEl.onerror = () => {
@@ -506,7 +533,7 @@ function reloadTab(tab, { hard = false } = {}) {
   try {
     tab.frame.contentWindow.location.reload();
   } catch {
-    tab.frame.src = `${PREFIX}${tab.url}`;
+    tab.frame.src = proxyUrl(tab.token, tab.url);
   }
 }
 
@@ -1089,7 +1116,7 @@ async function boot() {
     if (tab.url && !tab.frame.src.includes(PREFIX)) {
       tab.loading = true;
       updateTabNode(tab);
-      tab.frame.src = `${PREFIX}${tab.url}`;
+      if (tab.token) tab.frame.src = proxyUrl(tab.token, tab.url);
     }
   }
   const current = activeTab();
