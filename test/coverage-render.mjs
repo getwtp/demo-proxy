@@ -122,7 +122,7 @@ function assertRendering(seen, data) {
     const shown = seen.latency[index];
     if (!shown) continue;
     const record = demo.latency;
-    for (const part of [record.figure, record.range, record.host, record.path, `${record.trials} trials`]) {
+    for (const part of [record.figure, record.range, record.host, record.path, `${record.trials} trials`, record.state]) {
       if (!shown.text.includes(part)) problems.push(`the latency figure does not name ${JSON.stringify(part)}`);
     }
   }
