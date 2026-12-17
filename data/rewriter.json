@@ -1,0 +1,56 @@
+{
+  "provenance": {
+    "repo": "getwtp/rewriter",
+    "commit": "d2ba76d9648c03278d09a8e3c7b972afb49f1002",
+    "imported": "2026-12-17",
+    "importedBy": "scripts/import-rewriter.mjs"
+  },
+  "attributes": {
+    "source": "src/html.rs",
+    "kind": "HTML attributes whose value is a URL the browser will fetch",
+    "items": [
+      "href",
+      "xlink:href",
+      "src",
+      "action",
+      "poster",
+      "formaction",
+      "data",
+      "srcset",
+      "imagesrcset"
+    ],
+    "quotes": [
+      "b\"href\"",
+      "b\"xlink:href\"",
+      "b\"src\"",
+      "b\"action\"",
+      "b\"poster\"",
+      "b\"formaction\"",
+      "b\"data\"",
+      "b\"srcset\"",
+      "b\"imagesrcset\""
+    ]
+  },
+  "css": {
+    "source": "src/css.rs",
+    "kind": "url() in a style attribute, a <style> block, or a CSS response body",
+    "quote": "b\"url(\"",
+    "item": "url()"
+  },
+  "metaRefresh": {
+    "source": "src/html.rs",
+    "kind": "the url= value of <meta http-equiv=\"refresh\">",
+    "quote": "b\"http-equiv\"",
+    "item": "<meta http-equiv=\"refresh\">"
+  },
+  "notMapped": {
+    "source": "src/lib.rs",
+    "kind": "a URL built in JavaScript",
+    "quote": "Strings in JavaScript are the"
+  },
+  "bodyCap": {
+    "source": "src/lib.rs",
+    "kind": "the worker buffers a body up to 2 MiB and streams past it",
+    "quote": "buffers a body up to 2 MiB"
+  }
+}

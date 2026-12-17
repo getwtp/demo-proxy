@@ -42,14 +42,16 @@ flowchart LR
 
 ## Gates: what runs where, and when
 
-Four commands. Two are the gates; one is the direct-drive of the app; the fourth is a pre-release
-sweep of the public web.
+Six commands. Two are the gates; two decide the generated coverage page; one is the direct-drive of
+the app; the last is a pre-release sweep of the public web.
 
 | Command | What it drives | Network | Runs |
 |---|---|---|---|
 | `npm run test:wire` | the relay's codec, policy and queue — 14 tests, pure bytes | none | CI, every push and pull request |
 | `npm run test:gate` | the whole path in a real browser against **origins the gate serves itself on 127.0.0.1**: shell, service worker, `wtp.wasm`, `wtls.wasm`, `rewriter.wasm`, the Worker's 101 and relay | loopback only | CI, every push and pull request |
-| `npm test` | both of the above | loopback only | locally, the same thing CI runs |
+| `npm run test:coverage:sources` | every sentence on the generated coverage page has a source, and the gate rejects a hand-added one | none | CI, every push and pull request |
+| `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
+| `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
 | `npm run test:sweep` | the 20-check sweep against **nine real public origins** and a real dead one | the public internet | before a release, by hand |
 | `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
 
@@ -302,6 +304,45 @@ a catalogue:
 The address bar still takes any URL. A page that fails gets a surface that names the phase the failure
 came from — `relay`, `tls`, `connect`, `body` or `address` — with the relay's own reason, the target,
 and the transport, so a reader can tell a broken delegate from a broken page.
+
+## The coverage page
+
+`/coverage.html` is the page a stranger reads before trying: the nine verified origins and the dates
+they were read back, the live corpus's `34 of 51` with its run date and provenance, the rewriter's
+grammar from the rewriter's own source, what the proxy refuses and why, the platform limits, and an
+honest split between what this Worker serves and what runs locally from the demos' repositories.
+
+It is **generated, never hand-written**. `node build.mjs` runs `scripts/coverage.mjs`, which reads
+`data/corpus.json`, `data/rewriter.json`, `data/failures.json`, `data/demos.json` and
+`client/known-origins.json`, and writes two files: the page and `coverage.sources.json`, a per-claim
+map of the text displayed, the source file, the quote, and the date of the run.
+
+Two gates decide it, and both are runnable locally:
+
+```sh
+node build.mjs                     # generates public/coverage.html + public/coverage.sources.json
+node test/coverage-sources.mjs     # no claim without a source (and the gate rejects a hand-added one)
+node test/coverage-render.mjs      # the rendered page against the data (and rejects a mutilated copy)
+```
+
+`test/coverage-sources.mjs` walks every statement on the page and fails when one has no map entry,
+when the displayed text differs from the map, or when a quote is gone from its source. It also edits
+a copy of the page — one sentence added with no source, one claim's text drifted — and fails if the
+checker accepts either. `test/coverage-render.mjs` opens the built page in headless Chrome and counts
+what a reader sees: nine origin rows, twelve named failures, four refusals, nine rewriter attributes,
+and aggregates recomputed from the corpus rows; it lints out a bare millisecond figure and fails if
+the same checks pass a page with half its origin rows deleted.
+
+Fresher data makes a fresher page, and the commands are:
+
+```sh
+node scripts/import-corpus.mjs ../wayfarer      # recompute from corpus/origins.json + its commit
+node scripts/import-rewriter.mjs ../rewriter    # re-read the grammar from src/html.rs and src/css.rs
+```
+
+An external source (a sibling repository) is verified against its checkout when one is present, and
+recorded with `repo@commit` when it is not, which is how CI stays hermetic without pretending the
+quote was checked there.
 
 ## The shell, concretely
 

@@ -34,6 +34,8 @@ jobs:
         run: node --test test/wire.test.mjs
       - name: build (verify the pinned wasm, bundle the worker and the shell)
         run: node build.mjs
+      - name: the coverage page has a source for every sentence
+        run: node test/coverage-sources.mjs
       - name: what the Worker serves is there, and it is the pinned wasm
         run: |
           test -f public/index.html
@@ -78,6 +80,10 @@ jobs:
           node test/gate.mjs
           end=$(date +%s)
           echo "browser gate: $((end - start)) s wall, $($CHROME --version | sed 's/^[^0-9]*//'), on fixture origins served by the job" >> "$GITHUB_STEP_SUMMARY"
+      - name: the coverage page renders what the data says
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node test/coverage-render.mjs
       - name: keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4

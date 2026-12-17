@@ -1,0 +1,56 @@
+{
+  "checked": "2026-12-16",
+  "note": "Origins checked through this shell on 2026-12-16 that did not survive, and why. Every name here is quoted from client/known-origins.json's note or the README's coverage section; the coverage page prints this list as the named failures, one row each, with this date.",
+  "entries": [
+    {
+      "name": "developer.mozilla.org",
+      "why": "the page navigates itself with a JavaScript-built URL, leaves /sw/, and becomes a cross-origin document the shell can no longer read",
+      "date": "2026-12-16",
+      "source": {
+        "kind": "file",
+        "file": "client/known-origins.json",
+        "quote": "developer.mozilla.org and bbc.com navigate themselves out of the prefix"
+      }
+    },
+    {
+      "name": "bbc.com/news",
+      "why": "same JavaScript-built navigation out of the prefix; its Next.js app also throws because it cannot resolve what it fetched",
+      "date": "2026-12-16",
+      "source": {
+        "kind": "file",
+        "file": "client/known-origins.json",
+        "quote": "developer.mozilla.org and bbc.com navigate themselves out of the prefix"
+      }
+    },
+    {
+      "name": "scotthelme.co.uk",
+      "why": "navigates itself out of the prefix",
+      "date": "2026-12-16",
+      "source": {
+        "kind": "file",
+        "file": "client/known-origins.json",
+        "quote": "scotthelme.co.uk likewise"
+      }
+    },
+    {
+      "name": "squoosh.app",
+      "why": "refused the TLS 1.3 handshake from wtls.wasm",
+      "date": "2026-12-16",
+      "source": {
+        "kind": "file",
+        "file": "client/known-origins.json",
+        "quote": "squoosh.app and webglreport.com refused the TLS 1.3 handshake from wtls.wasm"
+      }
+    },
+    {
+      "name": "webglreport.com",
+      "why": "refused the TLS 1.3 handshake from wtls.wasm",
+      "date": "2026-12-16",
+      "source": {
+        "kind": "file",
+        "file": "client/known-origins.json",
+        "quote": "squoosh.app and webglreport.com refused the TLS 1.3 handshake from wtls.wasm"
+      }
+    }
+  ]
+}
