@@ -1,0 +1,66 @@
+{
+  "note": "The demos are real and merged; neither runs on this Worker's path. Each entry names where it runs, the gate that decided it, and the recorded figure with its host and trial range. Quotes are from the named repository at the named commit.",
+  "demos": [
+    {
+      "id": "dns",
+      "name": "DNS over UDP",
+      "repo": "getwtp/wayfarer",
+      "commit": "758f7ff757c72addd5da22a117b0d2ad8ea6ec85",
+      "merged": "wayfarer#99, 2026-12-16",
+      "gate": "node browser/test-dns.mjs",
+      "result": "90 checks, Chromium and Firefox; 20 names × A and AAAA = 40 answers, each equal to the host resolver's",
+      "where": "runs locally, see the repository",
+      "whereDetail": "start the posthouse relay with --udp-ports=53, then run the gate; the page resolves names over one connected UDP association",
+      "whyNotHere": "Workers has no WebTransport server and this shell's browser face has no openUdp, so the datagram channel cannot exist on the Worker path",
+      "sources": [
+        {
+          "kind": "external",
+          "repo": "getwtp/wayfarer",
+          "commit": "758f7ff757c72addd5da22a117b0d2ad8ea6ec85",
+          "file": "browser/test-dns.mjs",
+          "quote": "started with port 53 opted into its UDP"
+        },
+        {
+          "kind": "file",
+          "file": "README.md",
+          "quote": "`openUdp`"
+        }
+      ]
+    },
+    {
+      "id": "game",
+      "name": "Two-tab WASM multiplayer game",
+      "repo": "getwtp/demo-game",
+      "commit": "d36901f0c5af4062d27c6a7bc03a7e46fa8655b3",
+      "merged": "demo-game#1, 2026-12-16",
+      "gate": "node test/match.mjs",
+      "result": "32 checks, two headless Chrome pages, equal state hashes, 100 moves accepted once each",
+      "where": "runs locally, see the repository",
+      "whereDetail": "npm start builds the simulation, starts a plain node TCP game server, the posthouse relay and the page, then prints the URL for two tabs",
+      "whyNotHere": "a Worker cannot listen; the game server is a TCP listener the relay dials, so the demo needs a relay and a listener of its own",
+      "latency": {
+        "figure": "median 1.9 ms",
+        "range": "0.9–14.8 ms",
+        "trials": 75,
+        "host": "DESKTOP-OKF8SI2",
+        "path": "loopback",
+        "source": {
+          "kind": "external",
+          "repo": "getwtp/demo-game",
+          "commit": "d36901f0c5af4062d27c6a7bc03a7e46fa8655b3",
+          "file": "README.md",
+          "quote": "**median 1.9 ms**, range 0.9–14.8 ms, 75 trials"
+        }
+      },
+      "sources": [
+        {
+          "kind": "external",
+          "repo": "getwtp/demo-game",
+          "commit": "d36901f0c5af4062d27c6a7bc03a7e46fa8655b3",
+          "file": "README.md",
+          "quote": "(`server/`) is `node`, with no framework, no HTTP, no TLS, no WebSocket."
+        }
+      ]
+    }
+  ]
+}

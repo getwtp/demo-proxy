@@ -1066,3 +1066,244 @@ kbd {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ---- the coverage page -------------------------------------------------- */
+/* One generated page, styled by this file's variables, no framework. */
+
+body.doc {
+  background: var(--bg);
+  color: var(--ink);
+  margin: 0;
+  font-family: var(--font);
+  line-height: 1.55;
+}
+
+.doc-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 40px 22px 72px;
+}
+
+.doc-head {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 28px;
+}
+
+.doc-kicker {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+
+.doc-head h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  margin: 0 0 12px;
+  letter-spacing: -0.01em;
+}
+
+.doc-lede {
+  font-size: 16px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.doc-page section {
+  margin: 0 0 36px;
+}
+
+.doc-page h2 {
+  font-size: 19px;
+  margin: 0 0 12px;
+  letter-spacing: -0.01em;
+}
+
+.doc-page h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+
+.doc-page p {
+  margin: 0 0 12px;
+}
+
+.coverage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.coverage-list li {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.9fr) minmax(90px, 0.4fr) minmax(220px, 2fr) auto;
+  gap: 4px 16px;
+  align-items: baseline;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+[data-list="refusals"] li,
+[data-list="failures"] li {
+  grid-template-columns: minmax(210px, 1.1fr) minmax(260px, 2.4fr) auto;
+}
+
+[data-list="rewriter"] li {
+  grid-template-columns: minmax(160px, 0.5fr) 1fr;
+}
+
+.coverage-list .row-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.coverage-list .row-name a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.coverage-list .row-name a:hover {
+  text-decoration: underline;
+}
+
+.coverage-list .row-fact {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coverage-list .row-note {
+  color: var(--muted);
+}
+
+.coverage-list .row-date {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.coverage-list code,
+.doc-page code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  background: var(--surface-3);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+
+.coverage-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 18px 0 0;
+}
+
+.coverage-figures > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.coverage-figures dd {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.coverage-figures dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coverage-terms {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.coverage-terms > div {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  gap: 16px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.coverage-terms dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding-top: 3px;
+}
+
+.coverage-terms dd {
+  margin: 0;
+}
+
+.demo {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: 18px 20px;
+  margin: 0 0 16px;
+}
+
+.demo .row-date {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.demo-latency {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 0;
+}
+
+.doc-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.doc-foot a {
+  color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .doc-page {
+    padding: 26px 16px 56px;
+  }
+  .doc-head h1 {
+    font-size: 24px;
+  }
+  .coverage-list li,
+  [data-list="refusals"] li,
+  [data-list="failures"] li {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .coverage-terms > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

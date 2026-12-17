@@ -5,6 +5,9 @@
 //                                          classic script so it runs on Safari
 //   public/{index.html,app.js,style.css}   the shell
 //   public/known-origins.json              the curated origin list
+//   public/{coverage.html,coverage.sources.json}
+//                                          the generated coverage page and its
+//                                          per-claim source map
 //
 // The pin is `wasm-pins.json`, and it is checked rather than trusted: a fetched
 // asset whose SHA-256 is not the pinned digest fails the build, so a deploy from
@@ -19,6 +22,7 @@
 // back to this Worker's own /wtp route.
 
 import { build } from "esbuild";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -135,6 +139,10 @@ step("copy the static shell");
 for (const name of ["index.html", "style.css", "known-origins.json", "app.webmanifest"]) {
   await copyFile(path.join(CLIENT, name), path.join(PUBLIC, name));
 }
+
+step("generate the coverage page");
+const coverage = spawnSync(process.execPath, [path.join(ROOT, "scripts", "coverage.mjs")], { stdio: "inherit" });
+if (coverage.status !== 0) fail(["scripts/coverage.mjs failed; the coverage page is generated, not optional"]);
 
 const shell = await readFile(path.join(PUBLIC, "sw.js"));
 console.log(`\nbuilt ${PUBLIC}`);
