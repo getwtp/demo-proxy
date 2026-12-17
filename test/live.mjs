@@ -99,6 +99,23 @@ async function main() {
     const controlled = await poll(page, `Boolean(navigator.serviceWorker.controller)`, (v) => v === true, 30_000);
     check("the deployed service worker controls the shell", controlled === true);
 
+    // Two deployment-identity signals that are not about an origin: the shell
+    // registers the worker with the path it may mint from, and the document it
+    // runs on carries the header that stops a proxied page scripting it. Both
+    // are what demo-proxy#19 shipped; a deploy from an older tree has neither.
+    const controller = await page.evaluate(`navigator.serviceWorker.controller?.scriptURL ?? ''`);
+    check(
+      "the controller's script URL carries the shell query",
+      /\/sw\.js\?/.test(controller) && /shell=/.test(decodeURIComponent(controller)),
+      String(controller),
+    );
+    const root = await fetch(`${BASE}/?cb=${Date.now()}`).catch((error) => ({ headers: new Headers({ error: error.message }) }));
+    check(
+      "the shell document is served with cross-origin-opener-policy: same-origin",
+      root.headers?.get?.("cross-origin-opener-policy") === "same-origin",
+      String(root.headers?.get?.("cross-origin-opener-policy") ?? root.headers?.get?.("error") ?? "absent"),
+    );
+
     // The shell's own statement of which relay it uses: the settings default
     // line, filled from the built-in RELAY_URL at boot.
     const configured = await page.evaluate(`document.getElementById('relay-default')?.textContent ?? ''`);
@@ -125,7 +142,7 @@ async function main() {
           v.framePath.includes(encodeURIComponent(origin.url)) &&
           (v.error !== null || v.title !== "" || v.text.length > 40),
         60_000,
-      ).catch((error) => ({ error: "timeout", failure: error.message, title: "", text: "", bytes: "", address: "", framePath: "" }));
+      ).catch(() => ({ error: "timeout", failure: "the frame never showed this target", title: "", text: "", bytes: "", address: "", framePath: "" }));
       const rendered = seen.error === null && (seen.title !== "" || seen.text.length > 40);
       // The title is in the head and the body is parsed after it, so a body
       // length read at that instant is a parse race, not an empty page. Give it
@@ -136,7 +153,7 @@ async function main() {
       check(
         `${origin.url} renders through the service worker`,
         rendered && seen.framePath.startsWith("/sw/"),
-        `${rendered ? seen.title.slice(0, 48) || seen.text.slice(0, 48) : `FAILURE ${seen.error}: ${seen.failure}`} · ${settled.text.length} chars · ${seen.bytes}`,
+        `${rendered ? seen.title.slice(0, 48) || seen.text.slice(0, 48) : `FAILURE ${seen.error}: ${(seen.failure || "").slice(0, 80)}`} · ${settled.text.length} chars · ${seen.bytes}`,
       );
       await shot(page, `origin-${origin.url.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`);
       // A person reads the page before typing the next address. Without this
@@ -159,9 +176,9 @@ async function main() {
       probe,
       (v) => v.framePath.includes(encodeURIComponent(UNLISTED)) && (v.error !== null || v.title !== ""),
       60_000,
-    ).catch((error) => ({
+    ).catch(() => ({
       error: "timeout",
-      failure: error.message,
+      failure: "the frame never showed this target",
       title: "",
       text: "",
       bytes: "",
@@ -180,7 +197,7 @@ async function main() {
       probe,
       (v) => v.framePath.includes(encodeURIComponent("example.invalid:8080/")) && v.error !== null,
       60_000,
-    ).catch((error) => ({ error: "timeout", failure: error.message, title: "", text: "", bytes: "", framePath: "" }));
+    ).catch(() => ({ error: "timeout", failure: "the frame never showed this target", title: "", text: "", bytes: "", framePath: "" }));
     check(`a port no relay here dials is refused by policy (${BLOCKED})`, blocked.error === "policy", String(blocked.error));
     check(
       "the refusal carries the relay's own BLOCKED_BY_POLICY sentence",
