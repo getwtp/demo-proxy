@@ -321,7 +321,9 @@ ${tls.claims
               source: external({
                 repo: tls.provenance.repo,
                 commit: tls.provenance.commit,
-                file: tls.provenance.file,
+                // A claim may name its own test file: the phase gate is asserted in
+                // record_phase.rs, the order and chain refusals in handshake_order.rs.
+                file: entry.file ?? tls.provenance.file,
                 quote: entry.quote,
               }),
             })}
