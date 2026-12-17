@@ -4,9 +4,9 @@
     {
       "name": "wtp.wasm",
       "repo": "getwtp/translator",
-      "version": "v1.10.0",
-      "bytes": 213241,
-      "sha256": "582aa4999af94e200df2621f1d2e1f4e27fe2197d6686df1b200ad4520c3e2c6"
+      "version": "v1.10.1",
+      "bytes": 212759,
+      "sha256": "2489dcc57cb5d3506544a6fc6da7aa1b86e410750d036c8256e22fe02fac8f47"
     },
     {
       "name": "wtls.wasm",
