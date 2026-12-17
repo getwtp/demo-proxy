@@ -31,7 +31,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: the relay's codec, policy and queue
-        run: node --test test/wire.test.mjs
+        run: node --test test/wire.test.mjs test/token.test.mjs
       - name: the dev server's teardown kills the listener and not the gate
         run: node --test test/teardown.test.mjs
       - name: the vendored worker is the reference worker, byte for byte
