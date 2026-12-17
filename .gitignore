@@ -4,3 +4,4 @@ public/
 .dev.vars
 test/.out/
 .gate-wrangler.toml
+.mint-gate-wrangler.toml
