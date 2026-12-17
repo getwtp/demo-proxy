@@ -3,6 +3,16 @@ name = "demo-proxy"
 main = "worker/index.js"
 compatibility_date = "2026-12-06"
 
+# The demo answers on its own name as well as on the workers.dev one. A custom
+# domain rather than a route: Cloudflare attaches this Worker to the hostname and
+# creates the proxied DNS record and its certificate itself, where a route would
+# need the same record plus a zone route to reach the Worker anyway. The
+# workers.dev hostname stays published, so going back is a config change and a
+# redeploy rather than a scramble.
+routes = [
+  { pattern = "demo.vaultless.dev", custom_domain = true }
+]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
