@@ -1116,7 +1116,18 @@ async function boot() {
     if (tab.url && !tab.frame.src.includes(PREFIX)) {
       tab.loading = true;
       updateTabNode(tab);
-      if (tab.token) tab.frame.src = proxyUrl(tab.token, tab.url);
+      // A restored tab has no token: tokens live in the worker's memory and do
+      // not survive either the reload or the worker being stopped. So a restored
+      // tab asks again, which is the same call a navigation makes.
+      const bound = await bindOrigin(tab.url);
+      if (bound.ok) {
+        tab.token = bound.token;
+        tab.frame.src = proxyUrl(tab.token, tab.url);
+      } else {
+        tab.loading = false;
+        tab.error = "address";
+        updateTabNode(tab);
+      }
     }
   }
   const current = activeTab();

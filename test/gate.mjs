@@ -330,7 +330,11 @@ async function main() {
         const sheet = doc.styleSheets[0];
         let background = 'none';
         try { background = sheet?.cssRules[0]?.style?.backgroundImage ?? 'none'; } catch {}
+        const framePath = [...document.querySelectorAll('.pane')]
+          .find((p) => !p.hidden)
+          ?.querySelector('iframe')?.contentWindow.location.pathname ?? '';
         return {
+          framePath,
           deep: doc.getElementById('deep')?.getAttribute('href') ?? '',
           external: doc.getElementById('external')?.getAttribute('href') ?? '',
           relative: doc.getElementById('relative')?.getAttribute('href') ?? '',
@@ -342,9 +346,13 @@ async function main() {
       45_000,
     );
     const origin = fixtures.plain.origin;
+    // Every navigation mints its own token, so the page under test has its own:
+    // reading it here is what makes these checks about the rewritten URL and not
+    // about the tab's first one.
+    const pageAt = `/sw/${rewritten.framePath.split("/")[2] ?? ""}/`;
     check(
       "a root-absolute link stays inside the prefix",
-      rewritten.deep === `${at}${origin}/deep/next`,
+      rewritten.deep === `${pageAt}${origin}/deep/next`,
       rewritten.deep,
     );
     check(
@@ -355,7 +363,7 @@ async function main() {
     check("a relative link is left alone", rewritten.relative === "relative.html", rewritten.relative);
     check(
       "a CSS url() is mapped into the prefix",
-      rewritten.background.includes(`${at}${origin}/img/bg.png`),
+      rewritten.background.includes(`${pageAt}${origin}/img/bg.png`),
       rewritten.background,
     );
     check("a prefixed image loads", rewritten.pixel > 0, String(rewritten.pixel));
