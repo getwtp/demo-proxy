@@ -52,7 +52,7 @@ the app; the last is a pre-release sweep of the public web.
 | `npm run test:coverage:sources` | every sentence on the generated coverage page has a source, and the gate rejects a hand-added one | none | CI, every push and pull request |
 | `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
-| `npm run test:sweep` | the 20-check sweep against **nine real public origins** and a real dead one | the public internet | before a release, by hand |
+| `npm run test:sweep` | the 20-check sweep against **seven real public origins** and a real dead one | the public internet | before a release, by hand |
 | `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
 
 The browser gate is deterministic because it never leaves the machine: `test/fixtures.mjs` serves the
@@ -141,7 +141,7 @@ The distinction matters more than any adjective in this file.
 |---|---|---|
 | Relay codec, policy and queue | 14/14 tests | `npm run test:wire`, 0.9 s |
 | The whole path in a browser, against local fixtures | **33/33 checks, 18 s** | `npm run test:gate`, this machine, 2026-12-17 (boot included) |
-| The same path against nine real origins | 20/20 checks | `npm run test:sweep`, recorded in `client/known-origins.json` (`checked: 2026-12-16`) |
+| The same path against seven real origins | 20/20 checks | `npm run test:sweep`, this machine, 2026-12-17; the list is `client/known-origins.json` |
 | Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. |
 | Wasm this build ships | `wtp.wasm` 185 KiB, `wtls.wasm` 613 KiB, `rewriter.wasm` 41 KiB | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |
 
@@ -151,7 +151,7 @@ Worker can stay the relay at all:
 - **The number that decides it** is CPU time **per invocation**, against the free plan's **10 ms CPU
   per invocation**. A WebSocket invocation is long-lived: it starts when the socket opens and ends when
   it closes, so CPU accrues across the whole session rather than per page. That is the metric.
-- **Drive:** with `ALLOWED_HOSTS` pinned to the nine listed origins, load each of them once through the
+- **Drive:** with `ALLOWED_HOSTS` pinned to the seven listed origins, load each of them once through the
   shell in a fresh browser, letting each page's subresources finish, in one continuous relay session.
   Note the start and end of the drive.
 - **Read:** Cloudflare dashboard → Workers & Pages → `demo-proxy` → Metrics → *CPU time per request*
@@ -276,12 +276,11 @@ than burying it here.
 ## Coverage: what loads, and what does not
 
 `client/known-origins.json` is the shell's new-tab list, and every entry in it was loaded through
-this shell on 2026-12-16 and read back from the frame (title, text, images). It is nine origins, not
+this shell on 2026-12-16 and read back from the frame (title, text, images). It is seven origins, not
 a catalogue:
 
 | Origin | Why it is on the list |
 |---|---|
-| `example.com` | the minimal page: nothing else to blame |
 | `berkshirehathaway.com` | a 1990s table layout, no framework |
 | `gov.uk` | relative URLs, self-hosted fonts, a strict CSP |
 | `wikipedia.org` | session cookies, many root-absolute links |
@@ -289,7 +288,13 @@ a catalogue:
 | `web.dev` | ten subresources, preloads, fonts |
 | `w3schools.com` | twenty-eight images and a form |
 | `httpbingo.org/forms/post` | a form that posts and echoes |
-| `jsonplaceholder.typicode.com` | a JSON body that never changes |
+
+Two more were on this list and are not any more, because they do not work through a Worker's relay:
+`example.com` (the minimal page) and `jsonplaceholder.typicode.com` (a JSON body that never changes).
+Both are Cloudflare-proxied, and Cloudflare does not allow a Worker to open outbound TCP to Cloudflare's
+own ranges — see "Pinned origins" below. They load through any other relay, and
+`client/known-origins.json` keeps them under `notCarriedByAWorkersRelay`, with the addresses and the
+failure measured on 2026-12-17, rather than dropping the evidence.
 
 **Checked on 2026-12-16 and not on the list**, because they do not work here yet:
 
@@ -309,7 +314,7 @@ and the transport, so a reader can tell a broken delegate from a broken page.
 
 ## The coverage page
 
-`/coverage.html` is the page a stranger reads before trying: the nine verified origins and the dates
+`/coverage.html` is the page a stranger reads before trying: the seven verified origins and the dates
 they were read back, the live corpus's `34 of 51` with its run date and provenance, the rewriter's
 grammar from the rewriter's own source, what the proxy refuses and why, the platform limits, and an
 honest split between what this Worker serves and what runs locally from the demos' repositories.
@@ -331,7 +336,7 @@ node test/coverage-render.mjs      # the rendered page against the data (and rej
 when the displayed text differs from the map, or when a quote is gone from its source. It also edits
 a copy of the page — one sentence added with no source, one claim's text drifted — and fails if the
 checker accepts either. `test/coverage-render.mjs` opens the built page in headless Chrome and counts
-what a reader sees: nine origin rows, twelve named failures, four refusals, nine rewriter attributes,
+what a reader sees: seven origin rows, twelve named failures, four refusals, nine rewriter attributes,
 and aggregates recomputed from the corpus rows; it lints out a bare millisecond figure and fails if
 the same checks pass a page with half its origin rows deleted.
 
@@ -381,7 +386,7 @@ quote was checked there.
 | `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies `RELAY_URL`. |
 | `test/fixtures.mjs` | The origins the browser gate serves itself, on 127.0.0.1: plain, TLS and refused. |
 | `test/gate.mjs` | The CI browser gate: the whole path against those fixtures. Deterministic. |
-| `test/e2e.mjs` | The pre-release sweep: the same path against nine real origins. |
+| `test/e2e.mjs` | The pre-release sweep: the same path against the seven advertised origins. |
 | `test/cdp.mjs` | Headless Chrome over the DevTools protocol, no dependencies. |
 | `.github/workflows/ci.yml` | Two jobs: `relay-and-build`, and `browser-gate`. |
 | `.github/workflows/deploy.yml` | Deploy on push, preview on a pull request, skip without credentials. |
@@ -398,8 +403,8 @@ quote was checked there.
 
 ### Pinned origins
 
-`wrangler.toml` pins `ALLOWED_HOSTS` to the nine origins `client/known-origins.json` advertises, and to
-nothing else. The list is the complete set of hosts observed being dialed while all nine were loaded
+`wrangler.toml` pins `ALLOWED_HOSTS` to the seven origins `client/known-origins.json` advertises, and to
+nothing else. The list is the complete set of hosts observed being dialed while all seven were loaded
 through this Worker in a fresh browser each: none of those pages fetched a subresource from a host of
 its own, so there is no subresource entry to add and no wildcard to widen.
 
@@ -409,6 +414,21 @@ gets a refusal with a name on it — the relay answers the `CONNECT` with `BLOCK
 "`<host>` is not on this relay's host list", which the shell renders as that sentence rather than as a
 half-loaded page. Check the live list with `curl https://<worker>/api/info`: `policy.hosts` is what the
 running Worker believes, not what the repository says.
+
+### Destinations a Workers relay cannot carry
+
+A Worker may not open an outbound TCP socket to Cloudflare's own IP ranges, and that is not a setting
+this repository can change. Any destination that is Cloudflare-proxied is therefore unreachable from
+the relay on `/wtp`, however public it is: `example.com` and `jsonplaceholder.typicode.com` both resolve
+to Cloudflare anycast (`104.20.23.154`, `172.66.147.243` and `172.67.167.151`, `104.21.59.19` at the
+last check on 2026-12-17), the dial returns a socket, and the first read or write ends it with `Stream
+was cancelled` — which the shell reports as a `connect` failure, not as a policy refusal, because the
+host list is not what stopped it.
+
+Both entries are kept in `client/known-origins.json` under `notCarriedByAWorkersRelay`, out of the
+advertised list and out of the pin, so the demo does not offer a page its own relay cannot fetch. This
+is a limit of the Workers relay rather than of the proxy: a self-hosted relay such as `posthouse`
+(Path B, above) dials from its own network and is not subject to it.
 
 - There is no authentication. Rate limiting belongs to Cloudflare: a WAF rate-limiting rule on `/wtp`
   per IP, or a Workers rate-limiting binding, is the intended place for it. This app does not pretend
