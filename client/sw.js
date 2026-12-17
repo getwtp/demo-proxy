@@ -282,7 +282,7 @@ async function proxy(request) {
     // A dial the relay refused during the TLS handshake is a connection
     // failure, not a TLS one: name the phase by what actually went wrong.
     const peer = stream && session ? session.peerError(stream) : null;
-    const failedPhase = dialFailure(peer) ? "connect" : phase;
+    const failedPhase = refusedByRelay(peer) ? "policy" : dialFailure(peer) ? "connect" : phase;
     const reason = describe(err, failedPhase, session, stream);
     report({ ...entry(), error: reason }, true);
     return failure(failedPhase, reason, target, secure, config.relay);
@@ -386,8 +386,10 @@ async function proxy(request) {
   } catch (err) {
     // A stream the relay reset is a dialling failure wearing a body error's
     // clothes: say which destination was refused rather than "the page stopped".
+    // A refusal the relay made by policy is neither — nothing reached the
+    // origin, and "the page stopped part-way" would be a lie about where.
     const peer = session?.peerError(stream) ?? null;
-    const failurePhase = dialFailure(peer) ? "connect" : "body";
+    const failurePhase = refusedByRelay(peer) ? "policy" : dialFailure(peer) ? "connect" : "body";
     const reason = describe(err, failurePhase, session, stream);
     counted.close();
     report({ ...entry(), error: reason }, true);
@@ -541,6 +543,16 @@ function dialFailure(peer) {
   return /connect|address|resolve|host|socket/i.test(peer.reason ?? "");
 }
 
+/**
+ * Did the relay itself refuse this stream? The 0x01xx range is the relay's own
+ * policy — unauthorised, quota spent, throttled, a destination its policy
+ * refuses — and the surface for those is the relay's, not the body's: the
+ * origin was never asked. Draft 01 §4.5 is the code list.
+ */
+function refusedByRelay(peer) {
+  return Boolean(peer) && peer.code >= 0x0100 && peer.code <= 0x01ff;
+}
+
 // The platform's own socket errors arrive wrapped in a JSG string and end
 // mid-sentence; the page should get the sentence, not the wrapper.
 function cleanReason(text) {
@@ -599,6 +611,10 @@ const PHASES = {
   body: {
     title: "The page stopped part-way",
     hint: "The response headers arrived but the body did not complete. Reload to try again; a long-lived or streaming response may simply have ended.",
+  },
+  policy: {
+    title: "The relay refused this destination",
+    hint: "The relay's own policy decides what it dials — the Worker falls back to a pinned host list and ports 443 and 80, a relay of its own to a port list — and it refused this one by name. Nothing was sent to the origin.",
   },
 };
 

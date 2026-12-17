@@ -268,6 +268,30 @@ async function main() {
     await sleep(600);
     await shot(page, "07-failure");
 
+    // A port the relay does not dial is refused by the relay's policy, before it
+    // resolves the name — the one refusal every deployment of this shell shares,
+    // because the Worker's ALLOWED_PORTS and a posthouse's --ports are both
+    // 443,80. The name is .invalid on purpose: if the refusal came from DNS
+    // instead of the port list, the sentence below would not be there.
+    await page.evaluate(`(() => {
+      const input = document.getElementById('url');
+      input.value = 'http://example.invalid:8080/';
+      document.getElementById('omnibox').requestSubmit();
+    })()`);
+    const blocked = await poll(
+      page,
+      frameProbe,
+      (v) => v.framePath.includes(encodeURIComponent("example.invalid:8080/")) && Boolean(v.error),
+      45_000,
+    ).catch((error) => ({ error: null, bodyText: error.message }));
+    check("a port outside the relay's policy is refused by the relay", blocked.error === "policy", String(blocked.error));
+    check(
+      "the refusal is the policy's own sentence, naming the port",
+      /policy refused this destination/i.test(blocked.bodyText ?? "") && /8080/.test(blocked.bodyText ?? ""),
+      (blocked.bodyText ?? "").replace(/\s+/g, " ").slice(0, 120),
+    );
+    await shot(page, "07b-policy");
+
     // Phone layout.
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 390,
