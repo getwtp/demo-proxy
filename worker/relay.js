@@ -46,6 +46,9 @@ export class Relay {
     // per-origin pool is six over HTTP/1.1 and far higher over HTTP/2, which is
     // why this queue exists at all.
     this.connectQueue = [];
+    // A queued stream is still an open stream: the bytes the client writes on it
+    // before a socket exists are held here, not refused.
+    this.parked = new Map();
     this.connects = 0;
     this.bytesIn = 0;
     this.bytesOut = 0;
@@ -194,17 +197,35 @@ export class Relay {
     };
     this.streams.set(frame.stream, stream);
     this.log("connect", { host, port, stream: frame.stream });
+    // What the client wrote while this CONNECT waited goes out first, in order,
+    // before anything the socket now reads comes back.
+    const held = this.parked.get(frame.stream);
+    if (held) {
+      this.parked.delete(frame.stream);
+      await this.flushParked(stream, held);
+      if (stream.closed) return;
+    }
     this.pump(stream).catch((error) =>
       this.resetStream(stream, CODE.INTERNAL, String(error?.message ?? error)),
     );
   }
 
-  /** Holds a CONNECT until a socket slot is free, or gives up after 15 s. */
+  /**
+   * Holds a CONNECT until a socket slot is free, or gives up after 15 s.
+   *
+   * A queued stream is still a stream: it was opened within the `maxStreams`
+   * this relay advertised, so the client may write on it at once, and it does —
+   * a TLS ClientHello or an HTTP request head leaves the moment `CONNECT` does.
+   * Those bytes are held here, bounded by the stream window the same `HELLO`
+   * promised, and handed to the socket when the slot opens. Refusing them would
+   * tell the client its own open stream never existed.
+   */
   enqueue(frame) {
     const timer = setTimeout(() => {
       const at = this.connectQueue.findIndex((entry) => entry.frame === frame);
       if (at < 0) return;
       this.connectQueue.splice(at, 1);
+      this.parked.delete(frame.stream);
       this.sendFrame(
         FRAME.RESET,
         frame.stream,
@@ -212,7 +233,65 @@ export class Relay {
       );
     }, 15_000);
     this.connectQueue.push({ frame, timer });
+    this.parked.set(frame.stream, { chunks: [], bytes: 0, fin: false });
     this.log("queued", { stream: frame.stream, waiting: this.connectQueue.length });
+  }
+
+  /** The stream window the `HELLO` advertised: how much a queued stream may hold. */
+  parkedLimit() {
+    return LIMITS.streamWindow;
+  }
+
+  /**
+   * Holds bytes for a stream whose CONNECT is queued, up to the window the
+   * `HELLO` granted. Past that the client has spent credit it was never given,
+   * which is flow control's own answer rather than a wait.
+   */
+  park(frame) {
+    const held = this.parked.get(frame.stream);
+    if (!held) return false;
+    if (frame.payload.length === 0) return true;
+    if (held.bytes + frame.payload.length > this.parkedLimit()) {
+      this.unpark(frame.stream);
+      this.sendFrame(
+        FRAME.RESET,
+        frame.stream,
+        encodeReset(CODE.FLOW_CONTROL_ERROR, "the stream window was already spent while queued"),
+      );
+      return true;
+    }
+    held.chunks.push(frame.payload.slice());
+    held.bytes += frame.payload.length;
+    return true;
+  }
+
+  /** Forgets a parked stream and the CONNECT that would have carried it. */
+  unpark(stream) {
+    this.parked.delete(stream);
+    const at = this.connectQueue.findIndex((entry) => entry.frame.stream === stream);
+    if (at >= 0) {
+      clearTimeout(this.connectQueue[at].timer);
+      this.connectQueue.splice(at, 1);
+    }
+  }
+
+  /** Hands a queued stream's held bytes to the socket, in the order they came. */
+  async flushParked(stream, held) {
+    for (const chunk of held.chunks) {
+      try {
+        await stream.writer.write(chunk);
+      } catch (error) {
+        this.resetStream(stream, CODE.INTERNAL, String(error?.message ?? error));
+        return;
+      }
+      this.sendFrame(FRAME.WINDOW, stream.id, u32(chunk.length));
+    }
+    if (held.fin) {
+      try {
+        await stream.writer.close();
+      } catch {}
+      this.finish(stream);
+    }
   }
 
   drainQueue() {
@@ -226,6 +305,7 @@ export class Relay {
   async onData(frame) {
     const stream = this.streams.get(frame.stream);
     if (!stream) {
+      if (this.park(frame)) return;
       this.sendFrame(FRAME.RESET, frame.stream, encodeReset(CODE.INVALID_STREAM, "no such stream"));
       return;
     }
@@ -247,7 +327,11 @@ export class Relay {
 
   async onFin(frame) {
     const stream = this.streams.get(frame.stream);
-    if (!stream) return;
+    if (!stream) {
+      const held = this.parked.get(frame.stream);
+      if (held) held.fin = true;
+      return;
+    }
     try {
       await stream.writer.close();
     } catch {}
@@ -256,7 +340,10 @@ export class Relay {
 
   async onReset(frame) {
     const stream = this.streams.get(frame.stream);
-    if (!stream) return;
+    if (!stream) {
+      this.unpark(frame.stream);
+      return;
+    }
     const { code, reason } = decodeReset(frame.payload);
     this.log("reset", { stream: frame.stream, code, reason });
     this.resetStream(stream, CODE.INTERNAL, "closed by the client");
@@ -328,6 +415,7 @@ export class Relay {
     if (this.closed) return;
     this.closed = true;
     for (const waiting of this.connectQueue.splice(0)) clearTimeout(waiting.timer);
+    this.parked.clear();
     for (const stream of [...this.streams.values()]) {
       this.resetStream(stream, CODE.INTERNAL, "relay closed");
     }
