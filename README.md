@@ -422,8 +422,15 @@ this repository can change. Any destination that is Cloudflare-proxied is theref
 the relay on `/wtp`, however public it is: `example.com` and `jsonplaceholder.typicode.com` both resolve
 to Cloudflare anycast (`104.20.23.154`, `172.66.147.243` and `172.67.167.151`, `104.21.59.19` at the
 last check on 2026-12-17), the dial returns a socket, and the first read or write ends it with `Stream
-was cancelled` — which the shell reports as a `connect` failure, not as a policy refusal, because the
-host list is not what stopped it.
+was cancelled`.
+
+That message is not a dial failure, which is why it misleads: it arrives after a successful `connect` —
+`wrangler tail` shows the dial logged for that host and no `dial-failed` line — so anyone who chases the
+socket finds nothing wrong with it. It is not TLS and not the host list either: `http://example.com/` on
+port 80 fails identically with the shell reporting `transport: plain TCP`, and the same page renders
+through a local `wrangler dev`, which dials from Node where the block does not exist. That difference
+between the two runtimes is what hid it. The shell reports a `connect` failure rather than a policy
+refusal because the host list is not what stopped it.
 
 Both entries are kept in `client/known-origins.json` under `notCarriedByAWorkersRelay`, out of the
 advertised list and out of the pin, so the demo does not offer a page its own relay cannot fetch. This
