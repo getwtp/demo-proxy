@@ -488,6 +488,27 @@ async function main() {
     );
     await shot(page, "gate-04-refused");
 
+    // A destination outside the relay's port policy is refused by the relay and
+    // by name: BLOCKED_BY_POLICY with the port in the sentence, not a dial that
+    // times out. The port is one this run's generated config does not list, so
+    // the refusal has to arrive before the relay dials anything.
+    const blockedPort = await freePort();
+    const blockedUrl = `http://127.0.0.1:${blockedPort}/`;
+    await visit(page, blockedUrl);
+    const blocked = await poll(
+      page,
+      frameProbe,
+      (v) => v.framePath.includes(encodeURIComponent(`127.0.0.1:${blockedPort}/`)) && Boolean(v.error),
+      45_000,
+    ).catch((error) => ({ error: null, bodyText: error.message }));
+    check("a port outside the relay's policy is refused by the relay", blocked.error === "policy", String(blocked.error));
+    check(
+      "the refusal is the policy's own sentence, naming the port",
+      /policy refused this destination/i.test(blocked.bodyText ?? "") && (blocked.bodyText ?? "").includes(String(blockedPort)),
+      (blocked.bodyText ?? "").replace(/\s+/g, " ").slice(0, 120),
+    );
+    await shot(page, "gate-04b-policy");
+
     // A TLS origin whose chain wtls.wasm does not trust: the handshake runs in
     // the service worker and the surface says `tls`, not `connect`.
     const tlsUrl = `${fixtures.tls.origin}/`;

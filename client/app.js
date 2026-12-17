@@ -1099,8 +1099,27 @@ setInterval(() => {
 
 // ---- boot ------------------------------------------------------------------
 
+// The settings drawer's relay copy describes the relay this build actually
+// defaults to. With RELAY_URL set, that endpoint is a relay of our own (a
+// `posthouse` behind WSS), whose ceilings are its own policy rather than the
+// Worker's; the Worker's /wtp route is still published as the fallback, and its
+// two platform numbers are what the limits paragraph is about when it is the
+// default. Written once at boot so the HTML and the built default cannot drift.
+function describeConfiguredRelay() {
+  const defaultLine = document.getElementById("relay-default");
+  if (defaultLine) defaultLine.textContent = RELAY_URL || "this Worker's own /wtp route";
+  const limits = document.getElementById("worker-limits");
+  if (!limits || !RELAY_URL) return;
+  limits.innerHTML =
+    "This build defaults to a relay of its own, so the ceilings here are that relay's policy, not a Worker's: " +
+    "no per-invocation CPU budget and no six-socket queue. The Worker's own <code>/wtp</code> route stays as the " +
+    'fallback and is sized for one small app — <a href="https://github.com/getwtp/demo-proxy#worker-limits">why, ' +
+    "and what to run instead</a>.";
+}
+
 async function boot() {
   applyTheme(state.settings.theme);
+  describeConfiguredRelay();
 
   try {
     const response = await fetch("/known-origins.json");

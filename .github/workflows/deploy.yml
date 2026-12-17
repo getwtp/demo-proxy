@@ -30,6 +30,19 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The relay the deployed shell defaults to. This is Path B: the shell is
+    # static files on the Worker, and the relay is a `posthouse` on the owner's
+    # container behind Caddy, built with `RELAY_URL=…` so the shell and the
+    # service worker both take it. The Worker's own /wtp route stays published
+    # as the fallback, which is why `ALLOWED_HOSTS` in wrangler.toml still pins
+    # it; `/api/info` still describes that route and not this one (a `posthouse`
+    # has no HTTP surface, and the settings drawer says so in one line).
+    #
+    # Every other command — `npm run dev`, `npm test`, the browser gate — builds
+    # with RELAY_URL unset, so the gate stays hermetic: its fixtures are on
+    # 127.0.0.1 and only this Worker's relay may dial them.
+    env:
+      RELAY_URL: wss://relay.oliverbigbee.hackclub.app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

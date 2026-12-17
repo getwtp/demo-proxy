@@ -34,8 +34,9 @@ flowchart LR
   also installs on iOS Safari, which still has no module service workers.
 - **The relay** carries bytes and nothing else: one TCP connection on one side, WTP over one
   WebSocket on the other. This repository ships a Cloudflare Worker relay at `/wtp`, which is the
-  default when nothing else is configured. A `posthouse` relay on your own server is the same wire and
-  is what the production section below recommends.
+  fallback when nothing else is configured, and the deployment this README describes defaults to a
+  `posthouse` relay of its own: the same wire, on a server that is not a Worker. `RELAY_URL` is what
+  chooses between them, and it is baked in at build time.
 - **The engine is the wasm we already ship.** `wtp.wasm`, `wtls.wasm` and `rewriter.wasm` come from
   their own repositories' releases, pinned by tag and by SHA-256 in `wasm-pins.json`. The build fetches
   only those bytes and fails closed on anything else. Nothing here builds a sibling checkout.
@@ -53,7 +54,8 @@ the app; the last is a pre-release sweep of the public web.
 | `npm run test:coverage:sources` | every sentence on the generated coverage page has a source, and the gate rejects a hand-added one | none | CI, every push and pull request |
 | `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
-| `npm run test:sweep` | the 20-check sweep against **seven real public origins** and a real dead one | the public internet | before a release, by hand |
+| `npm run test:sweep` | the 22-check sweep against **seven real public origins**, a dead name and a port the relay does not dial | the public internet | before a release, by hand |
+| `npm run test:live` | the **deployed** shell through the **deployed** relay: all seven origins, an unpinned host, a policy refusal and `/api/info` | the public internet | after a deploy, by hand |
 | `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
 
 The browser gate is deterministic because it never leaves the machine: `test/fixtures.mjs` serves the
@@ -72,12 +74,13 @@ can change shape between runs. What it asserts, all of it things a stranger woul
   past 1 MiB is refused with `413 wayfarer: request body over 1048576 bytes`;
 - a second tab, back/forward, a reload that restores both tabs, diagnostics with real byte counts, and
   the theme control;
-- a refused connection is a named `connect` surface, and an untrusted TLS chain is a named `tls`
-  surface — never a white tab;
+- a refused connection is a named `connect` surface, an untrusted TLS chain is a named `tls`
+  surface, and a port outside the relay's policy is a named `policy` surface carrying the relay's own
+  `BLOCKED_BY_POLICY` sentence — never a white tab;
 - no uncaught exception in the shell.
 
-**Recorded wall time.** 33 checks, green. On the development machine (Windows, Chrome headless) the
-run takes **18 s** with the `wrangler dev` boot included. In Actions the job
+**Recorded wall time.** 36 checks, green. On the development machine (Windows, Chrome headless) the
+run takes **16-18 s** with the `wrangler dev` boot included. In Actions the job
 has an 18-minute timeout and each run writes its own wall time into the job summary, so the number is
 read from the latest run rather than asserted here. The browser there is the runner image's own
 Google Chrome: installing Playwright's chromium with its apt dependencies took ten minutes on this
@@ -96,12 +99,21 @@ The self-signed certificate and key in `test/fixtures/` are a **throwaway pair f
 fixtures**: nothing deployed uses them, no trust store contains them, and they exist only so the gate
 can exercise a TLS refusal offline. The key is committed on purpose.
 
-**The sweep.** `npm run test:sweep` starts its own `wrangler dev`, drives real Chrome, and checks the
-same twenty things against `example.com`, `berkshirehathaway.com`, `wikipedia.org` and a `.invalid`
-name. It is a pre-release command on `main`, not a gate: a public origin having a bad afternoon is not
-a reason to block a pull request. Its last full run is recorded in
-[`client/known-origins.json`](client/known-origins.json) under `checked` — **2026-12-16**, 20/20 — and
-that list is the same list the sweep drives.
+**The sweep.** `npm run test:sweep` starts its own `wrangler dev` on the Worker's own relay, drives
+real Chrome, and checks 22 things against the seven advertised origins, a name that does not resolve
+and a port the relay does not dial. It is a pre-release command on `main`, not a gate: a public origin
+having a bad afternoon is not a reason to block a pull request. Its last full run — **2026-12-17,
+22/22**, this machine — is weaker evidence than it looks, because it drives the *Worker's* relay and
+not the deployed one; that gap is what `npm run test:live` closes.
+
+**The live gate.** `npm run test:live` drives a deployed shell through whichever relay that deployment
+defaults to, so it is the only check that can tell the two relays apart from the outside. Against
+[demo.vaultless.dev](https://demo.vaultless.dev) on **2026-12-17** it passed **13/13**: the deployed
+service worker controls the shell, the shell names `wss://relay.oliverbigbee.hackclub.app` as the
+relay it defaults to, all seven advertised origins render with a title and real byte counts, an
+unpinned host (`example.com`) is carried — which the Worker's own pinned route would have refused — a
+port no relay here dials is a named `policy` refusal carrying `BLOCKED_BY_POLICY`, and `/api/info`
+answers from the Worker's route. It is not a CI gate: it needs the internet and a deployment.
 
 ## Run it locally, no Cloudflare account
 
@@ -140,11 +152,12 @@ The distinction matters more than any adjective in this file.
 
 | Fact | Number | Where it comes from |
 |---|---|---|
-| Relay codec, policy and queue | 14/14 tests | `npm run test:wire`, 0.9 s |
-| The whole path in a browser, against local fixtures | **33/33 checks, 18 s** | `npm run test:gate`, this machine, 2026-12-17 (boot included) |
-| The same path against seven real origins | 20/20 checks | `npm run test:sweep`, this machine, 2026-12-17; the list is `client/known-origins.json` |
-| Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. |
-| Wasm this build ships | `wtp.wasm` 185 KiB, `wtls.wasm` 613 KiB, `rewriter.wasm` 41 KiB | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |
+| Relay codec, policy and queue | 18/18 tests | `npm run test:wire` + `node --test test/token.test.mjs`, 0.5 s |
+| The whole path in a browser, against local fixtures | **36/36 checks, 16-18 s** | `npm run test:gate`, this machine, 2026-12-17 (boot included) |
+| The same path against seven real origins, through the Worker's own relay | 22/22 checks | `npm run test:sweep`, this machine, 2026-12-17; the list is `client/known-origins.json` |
+| **The deployed site through the deployed relay** | **13/13 checks** | `npm run test:live` against https://demo.vaultless.dev, this machine, 2026-12-17. Per origin: berkshire 6.0 KiB, gov.uk 86.9 KiB, wikipedia 120.9 KiB, HN 31.5 KiB, web.dev 131.2 KiB, w3schools 248.0 KiB, httpbingo 1.7 KiB down |
+| Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. This bounds the Worker's fallback route only: the deployed default relay is a `posthouse`. |
+| Wasm this build ships | `wtp.wasm` 212,759 B (208 KiB), `wtls.wasm` 629,595 B (615 KiB), `rewriter.wasm` 79,099 B (77 KiB) | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |
 
 **Not measured, with the procedure.** Worker CPU time on the free plan — and therefore whether this
 Worker can stay the relay at all:
@@ -174,7 +187,7 @@ Worker can stay the relay at all:
 Both are supported by the same build; they differ in where the relay runs. **Pick one before
 deploying**, because it decides what to measure and what to configure.
 
-### Path B — the relay is yours (recommended)
+### Path B — the relay is yours (what ships)
 
 The shell is static files and the relay is a WebSocket endpoint anywhere, so the production shape is:
 
@@ -184,6 +197,11 @@ The shell is static files and the relay is a WebSocket endpoint anywhere, so the
    `RELAY_URL=wss://relay.example.com/wtp npm run build`
 3. Publish `public/` anywhere static — a Worker's static assets, object storage, or the same server.
 
+This is the shipped shape: [demo.vaultless.dev](https://demo.vaultless.dev) serves `public/` from a
+Worker, and its default relay is `wss://relay.oliverbigbee.hackclub.app`, a `posthouse` built from
+release v0.1.4 on its own container. The endpoint is set once, as `RELAY_URL` in
+`.github/workflows/deploy.yml`, so a deploy cannot ship a shell whose default relay is a guess.
+
 Why it is the recommendation: it takes the six-socket ceiling out of the picture (that limit is the
 Worker's, not the protocol's), it puts rate limiting and origin policy where you already run
 infrastructure, and it costs nothing per page. The Worker's `/wtp` route stays in this repository as
@@ -192,7 +210,14 @@ with no account.
 
 With `RELAY_URL` set, the shell and the service worker both default to it; the Settings drawer still
 takes a per-browser override, and "Use this deployment's relay" clears it back to the configured one.
-`/api/info` on any relay still describes that relay's own policy.
+
+`/api/info` is the Worker's own route and describes the Worker's policy — it is not a property of the
+relay the shell uses. A `posthouse` speaks no HTTP at all: a plain `GET` to
+`https://relay.oliverbigbee.hackclub.app/api/info` is a socket that closes with an empty reply, and
+Caddy in front of it renders that as `502`. The Settings drawer asks the configured relay for
+`/api/info` anyway and, when it does not answer but the WTP session is up, says exactly that:
+"Session open. This relay does not answer /api/info." Check the Worker's policy with
+`curl https://demo.vaultless.dev/api/info`, and the relay's behaviour by loading a page.
 
 ### Path A — free Workers, measured
 
@@ -202,22 +227,24 @@ in `wtls.wasm`, the rewriting in `rewriter.wasm` — and the Worker only relays 
 long-lived WebSocket.
 
 It is **not yet known to fit**, and the free plan's 10 ms CPU per invocation is the reason to check
-rather than assume. Run the procedure in "Measured, and not measured" above; if the p95 does not pass,
-Path B is the answer. **Status: not measured — blocked on the Cloudflare account token, here is the
-run.**
+rather than assume. Run the procedure in "Measured, and not measured" above. **Status: not measured,
+and no longer the gate it was** — Path B shipped, so the free plan's ceiling decides only what the
+fallback route could carry, not whether the demo works.
 
 ## Deploy
 
-Production is not deployed. It waits on the decisions in "What Oliver has to answer" below.
+Production is deployed: [demo.vaultless.dev](https://demo.vaultless.dev), from `main`, by the deploy
+workflow on every push. The Workers custom domain is the canonical address; the `workers.dev` hostname
+stays published as the rollback path.
 
-Once those are answered and the credentials exist, the deploy is one command:
+A push to `main` is the deploy, and the workflow can also be run by hand:
 
 ```sh
 gh workflow run deploy.yml --repo getwtp/demo-proxy --ref main
 ```
 
 That runs `.github/workflows/deploy.yml` on `main`: `npm ci`, `node build.mjs` (which verifies the
-pinned wasm and fails closed), then `npx wrangler deploy`. The same file deploys
+pinned wasm, fails closed, and bakes in `RELAY_URL`), then `npx wrangler deploy`. The same file deploys
 `wrangler deploy --env preview` on a pull request and posts the preview URL on the PR.
 
 What the deploy workflow guarantees:
@@ -225,6 +252,9 @@ What the deploy workflow guarantees:
 - **Fail closed on the bytes.** `build.mjs` refuses an asset whose SHA-256 or version is not the one in
   `wasm-pins.json`, so a deploy from a commit is the same bytes every time and a replaced upstream
   release is a deliberate commit changing the pin.
+- **One relay endpoint, named once.** `RELAY_URL=wss://relay.oliverbigbee.hackclub.app` is job-level
+  `env` in the workflow, so the shell that ships and the service worker that serves it take the same
+  endpoint, and a deploy log prints it (`relay wss://…`). Nothing else in the repository sets it.
 - **Never deploy without credentials.** If `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are
   absent, the job builds, verifies, writes "deploy skipped: no credentials" into the run summary and
   ends green. It never falls back to `wrangler login`, a local profile, or an unauthenticated guess.
@@ -234,24 +264,24 @@ The manual equivalent, for a person with the token in their shell:
 
 ```sh
 npm install
-CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
+RELAY_URL=wss://relay.oliverbigbee.hackclub.app CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
 ```
 
-Then check it: `curl https://<name>.<subdomain>.workers.dev/healthz` → `ok`, then `/api/info` for the
-relay's policy, then open the root URL and load `example.com`.
+Then check it: `curl https://demo.vaultless.dev/healthz` → `ok`, then `/api/info` for the Worker's own
+policy (that route is still the fallback, so it still answers), then open the root URL, confirm the
+Settings drawer names the relay this build defaults to, and load a page.
 
-### What Oliver has to answer
+### What Oliver answered
 
-1. **The Cloudflare account and the token.** A Workers-enabled account, `CLOUDFLARE_API_TOKEN`
-   (*Workers Scripts: Edit*) and `CLOUDFLARE_ACCOUNT_ID` set as repository secrets. Nothing can deploy
-   without them, and this repository will not ask for them itself.
-2. **Which path — B or A.** B (a `posthouse` relay on his server) needs a hostname and a TLS-terminating
-   proxy; A (free Workers) needs the CPU measurement above to pass.
-3. **If A: pinned or open.** `ALLOWED_HOSTS` set to the curated origins, or empty with a WAF
-   rate-limiting rule on `/wtp`. A public demo should be pinned; the relay queues and refuses rather
-   than pretending otherwise either way.
-4. **If A: the Workers plan.** The claim in this file is only that the free plan's 10 ms CPU ceiling is
-   the number that decides it, and that it is unmeasured. Paid is not proposed here.
+1. **The Cloudflare account and the token.** Done: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+   are repository secrets, and the deploy workflow has run on `main` since 2026-12-17.
+2. **Which path — B or A.** **B.** A `posthouse` relay on his own container is the deployment's default
+   relay; the free Worker's CPU ceiling is no longer on the critical path.
+3. **Pinned or open.** The Worker's `/wtp` fallback stays pinned to the curated origins in
+   `wrangler.toml`. The default relay is a `posthouse`, whose policy is a port list (443, 80) and the
+   private/link-local refusal — not a host list, because `posthouse` has no such knob. That difference
+   is stated in "Pinned origins" below rather than papered over.
+4. **The Workers plan.** Free, and it only carries static assets and the fallback route now.
 
 ## Worker limits
 
@@ -266,7 +296,7 @@ not been measured against this app, it says so.
 | Memory | 128 MB per isolate | The relay holds at most a stream window (256 KiB) of unread bytes per stream plus its buffers; six streams is well under 2 MB. Nothing buffers a whole response body in the Worker. The browser service worker holds a request body whole, bounded at 1 MiB, before it opens the stream. |
 | Subrequests | 50 free / more on paid | `connect()` sockets count. A page with more than 50 assets can exceed the free allowance; the paid allowance is far above what six sockets can use. |
 | Worker size | 64 MiB | We ship 42 KiB of bundled service worker and ~840 KiB of wasm as static assets; nowhere near. |
-| Static asset file size | 25 MiB | `wtls.wasm` is 613 KiB. |
+| Static asset file size | 25 MiB | `wtls.wasm` is 615 KiB. |
 | Request duration | No wall-clock limit while a WebSocket is active | A tab can stay open all day. An idle session is closed by the client when the tab unloads, not by the platform. |
 
 Two things follow. First, the six-socket ceiling is why the relay queues rather than refusing: a page
@@ -430,12 +460,19 @@ nothing else. The list is the complete set of hosts observed being dialed while 
 through this Worker in a fresh browser each: none of those pages fetched a subresource from a host of
 its own, so there is no subresource entry to add and no wildcard to widen.
 
+That pin is the **fallback route's** policy, not the default relay's. The published demo defaults to a
+`posthouse`, which has no host-list knob: its policy is `--ports=443,80` plus the refusal to dial
+loopback, private, link-local and metadata addresses, so it carries any public host on those two ports
+rather than the seven. Both relays refuse the same way and by name — `BLOCKED_BY_POLICY`, with the port
+or the host in the sentence — and the sweep checks that refusal through whichever relay the build
+names.
+
 In practice pinning is a posture, not a filter anyone tunes at runtime. Adding an origin later is an
 edit to `wrangler.toml` and a redeploy; until that ships, a page that reaches for a host off the list
 gets a refusal with a name on it — the relay answers the `CONNECT` with `BLOCKED_BY_POLICY` and
 "`<host>` is not on this relay's host list", which the shell renders as that sentence rather than as a
-half-loaded page. Check the live list with `curl https://<worker>/api/info`: `policy.hosts` is what the
-running Worker believes, not what the repository says.
+half-loaded page. Check the live list with `curl https://demo.vaultless.dev/api/info`: `policy.hosts`
+is what the running Worker believes, not what the repository says.
 
 ### Destinations a Workers relay cannot carry
 
@@ -455,9 +492,12 @@ between the two runtimes is what hid it. The shell reports a `connect` failure r
 refusal because the host list is not what stopped it.
 
 Both entries are kept in `client/known-origins.json` under `notCarriedByAWorkersRelay`, out of the
-advertised list and out of the pin, so the demo does not offer a page its own relay cannot fetch. This
-is a limit of the Workers relay rather than of the proxy: a self-hosted relay such as `posthouse`
-(Path B, above) dials from its own network and is not subject to it.
+advertised list and out of the pin, so the fallback does not offer a page it cannot fetch. This is a
+limit of the Workers relay rather than of the proxy: a self-hosted relay such as `posthouse` (Path B,
+above) dials from its own network and is not subject to it. Through the default relay both pages load
+(measured 2026-12-17, `test/sweep` run with `RELAY_URL` pointing at it); they stay off the advertised
+list until that list is re-verified as a whole, because the page counts rows and dates and this
+repository does not move one without the other.
 
 - There is no authentication. Rate limiting belongs to Cloudflare: a WAF rate-limiting rule on `/wtp`
   per IP, or a Workers rate-limiting binding, is the intended place for it. This app does not pretend

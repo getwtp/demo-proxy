@@ -499,10 +499,10 @@ const platformSection = `
         ${claim({
           id: "platform-meaning",
           text:
-            "What that means: this endpoint is for one small app and one reader at a time, not a public relay. " +
+            "What that means: the Worker's own route is one small app and one reader at a time, not a public relay. " +
             "That framing holds; the capacity paragraph below marks what is provisional. Those two numbers " +
-            "are the platform's, not the protocol's, which is why a relay of your own is the " +
-            "recommended production shape.",
+            "are the platform's, not the protocol's, which is why a relay of your own is what this build " +
+            "defaults to.",
           source: file("README.md", "relay for many users — that is Path B"),
         })}
         ${claim({
@@ -518,9 +518,10 @@ const platformSection = `
         ${claim({
           id: "platform-relay-url",
           text:
-            "A relay of your own is the escape hatch: set RELAY_URL when building, for example " +
-            "RELAY_URL=wss://relay.example.com/wtp, and the shell and the service worker both take it. Neither " +
-            "ceiling is the protocol's, so a relay you run has none of these limits.",
+            "A relay of your own is what ships: the deploy workflow sets " +
+            "RELAY_URL=wss://relay.oliverbigbee.hackclub.app, and the shell and the service worker both take it. " +
+            "Neither ceiling is the protocol's, so the relay this demo defaults to has none of these limits; the " +
+            "Worker route stays published as the fallback.",
           source: file("README.md", "RELAY_URL=wss://relay.example.com/wtp"),
         })}
       </section>`;
@@ -567,7 +568,7 @@ const demoSection = `
           text:
             "This page and the shell are what this Worker serves. The demos are not hosted here: both are real and " +
             "merged, and both run locally from their own repositories because neither can live on the Worker path.",
-          source: file("README.md", "Production is not deployed."),
+          source: file("README.md", "what runs locally from the demos' repositories"),
         })}
 ${demos.demos.map(demoBlock).join("\n")}
       </section>`;

@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#141922" media="(prefers-color-scheme: dark)" />
     <meta
       name="description"
-      content="A browser shell over a Wayfarer Transport Protocol relay on Cloudflare Workers. It carries a page you choose, on origins known to work, and says so when one does not."
+      content="A browser shell over a Wayfarer Transport Protocol relay, served from Cloudflare Workers. It carries a page you choose, on origins known to work, and says so when one does not."
     />
     <title>demo-proxy</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b6cf6'/%3E%3Cpath d='M6 21.5 16 7l10 14.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
@@ -101,9 +101,9 @@
 
         <section class="setting">
           <h3>Relay</h3>
-          <p class="help">Every page is carried by a WTP relay. This build's default is <code id="relay-default">this Worker's own /wtp route</code>; a self-hosted <code>posthouse</code> behind WSS is the shape recommended above one user. Saving one here overrides it in this browser.</p>
+          <p class="help">Every page is carried by a WTP relay. This build's default is <code id="relay-default">this Worker's own /wtp route</code>. Saving a relay here overrides it in this browser; clearing it returns to the default.</p>
           <form id="relay-form" class="field-row">
-            <input id="relay-input" type="text" spellcheck="false" autocomplete="off" placeholder="wss://your-worker.example.workers.dev/wtp" aria-label="Relay endpoint" />
+            <input id="relay-input" type="text" spellcheck="false" autocomplete="off" placeholder="wss://your-relay.example/wtp" aria-label="Relay endpoint" />
             <button type="submit" class="button">Save</button>
           </form>
           <p class="status-line" id="relay-status">Checking the relay…</p>
@@ -166,9 +166,9 @@
         <section class="setting about">
           <h3>About</h3>
           <p class="help" id="about-text">
-            demo-proxy carries pages over WTP 1 through a Cloudflare Worker, with the translator, wtls and rewriter
+            demo-proxy carries pages over WTP 1 through a WTP relay, with the translator, wtls and rewriter
             WebAssembly modules pinned from their releases. It is a demonstration, not a general-purpose proxy, and
-            not an anonymity tool: the Worker sees the host you connect to.
+            not an anonymity tool: the relay sees the host you connect to.
           </p>
           <p class="help" id="build-line">build —</p>
         </section>
@@ -204,7 +204,7 @@
               </span>
               <div>
                 <h1>demo-proxy</h1>
-                <p>A page you choose, carried by Wayfarer over a Cloudflare Worker.</p>
+                <p>A page you choose, carried by Wayfarer over a WTP relay.</p>
               </div>
             </header>
 
