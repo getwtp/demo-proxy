@@ -1,0 +1,30 @@
+{
+  "note": "What the pinned TLS client guarantees, stated from its own tests. The version here is the one wasm-pins.json pins; a bump that changes behaviour must change this file in the same commit, or the page would describe a client the build does not ship.",
+  "provenance": {
+    "repo": "getwtp/wtls",
+    "version": "v0.1.2",
+    "commit": "7d1c8672a771939b473d8eb22d4a695cef630b96",
+    "file": "tests/handshake_order.rs",
+    "checked": "2026-12-17"
+  },
+  "claims": [
+    {
+      "id": "tls-no-certificate",
+      "label": "TLS: certificate",
+      "text": "A handshake in which the server sends no certificate is refused with alert 116, and the origin is not treated as authenticated.",
+      "quote": "\"the server sent no certificate\""
+    },
+    {
+      "id": "tls-no-verify",
+      "label": "TLS: proof of possession",
+      "text": "A chain with no CertificateVerify is refused with alert 40: presenting a certificate is not proof of the key.",
+      "quote": "\"the server sent no CertificateVerify\""
+    },
+    {
+      "id": "tls-after-failure",
+      "label": "TLS: after a failure",
+      "text": "A handshake that failed cannot be walked back to Established by feeding it more bytes; the client stays in Failed.",
+      "quote": "assert_eq!(client.state(), State::Failed);"
+    }
+  ]
+}

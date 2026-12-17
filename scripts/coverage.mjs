@@ -29,6 +29,7 @@ const failures = readJSON("data/failures.json");
 const demos = readJSON("data/demos.json");
 const request = readJSON("data/request.json");
 const relay = readJSON("data/relay.json");
+const tls = readJSON("data/tls.json");
 
 const esc = (value) =>
   String(value)
@@ -167,9 +168,10 @@ const corpusSection = `
 const notMapped = claim({
   id: "rewriter-js",
   text:
-    "A URL built in JavaScript is not mapped: <script> bodies are copied verbatim, and a URL inside a " +
-    "JavaScript string is the JS pass's problem, which does not exist yet. That gap is why the nine-origin " +
-    "list is short, and the pages it breaks are named below.",
+    "A URL built in JavaScript is not mapped by this shell: its worker calls only the HTML and CSS passes, " +
+    "so a URL inside a JavaScript string is left as the origin sent it. The rewriter this build pins has " +
+    "the JS and JSON passes and a streaming scanner, and this shell's vendored worker has not been ported " +
+    "to them, so this page does not claim them. The pages that gap breaks are named below.",
   source: external({
     repo: rewriter.provenance.repo,
     commit: rewriter.provenance.commit,
@@ -308,6 +310,24 @@ const limitsSection = `
               source: file("README.md", "scripts can reach the shell's DOM and storage"),
             })}
           </div>
+${tls.claims
+  .map(
+    (entry) => `<div>
+            <dt class="label">${esc(entry.label)}</dt>
+            ${claim({
+              id: entry.id,
+              tag: "dd",
+              text: entry.text,
+              source: external({
+                repo: tls.provenance.repo,
+                commit: tls.provenance.commit,
+                file: tls.provenance.file,
+                quote: entry.quote,
+              }),
+            })}
+          </div>`,
+  )
+  .join("\n          ")}
           <div>
             <dt class="label">Who sees the destination</dt>
             ${claim({

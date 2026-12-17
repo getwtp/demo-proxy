@@ -511,7 +511,10 @@ async function main() {
     const coverage = await poll(
       page,
       `({ title: document.title, origins: document.querySelectorAll('ul[data-list="origins"] > li').length })`,
-      (v) => v.title === "demo-proxy — coverage",
+      // The title is in the head and the rows are in the body: waiting on the
+      // title alone returned a parsed head with an unparsed body and counted
+      // zero rows on a slower runner. Wait for what the check compares.
+      (v) => v.title === "demo-proxy — coverage" && v.origins > 0,
       20_000,
     ).catch((error) => ({ title: error.message, origins: 0 }));
     check(

@@ -18,9 +18,9 @@
     {
       "name": "rewriter.wasm",
       "repo": "getwtp/rewriter",
-      "version": "v0.1.1",
-      "bytes": 42271,
-      "sha256": "47f700a37943c552e1112d0c0375e120814a254cfa52efd59fecc1dd262f5749"
+      "version": "v0.2.0",
+      "bytes": 75607,
+      "sha256": "62d5c77cca4751115e93fff6703c17f5b3fac9312148aa57426941e7a529ad1c"
     }
   ]
 }
