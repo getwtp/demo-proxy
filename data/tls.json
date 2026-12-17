@@ -2,8 +2,8 @@
   "note": "What the pinned TLS client guarantees, stated from its own tests. The version here is the one wasm-pins.json pins; a bump that changes behaviour must change this file in the same commit, or the page would describe a client the build does not ship.",
   "provenance": {
     "repo": "getwtp/wtls",
-    "version": "v0.1.2",
-    "commit": "7d1c8672a771939b473d8eb22d4a695cef630b96",
+    "version": "v0.1.3",
+    "commit": "d344f6b08d11751e99cf5791e9f2f93a8fa7d35d",
     "file": "tests/handshake_order.rs",
     "checked": "2026-12-17"
   },
@@ -19,6 +19,13 @@
       "label": "TLS: proof of possession",
       "text": "A chain with no CertificateVerify is refused with alert 40: presenting a certificate is not proof of the key.",
       "quote": "\"the server sent no CertificateVerify\""
+    },
+    {
+      "id": "tls-phase-gate",
+      "label": "TLS: before the keys",
+      "text": "An earlier release could be made to hand a forged page to the tab: a relay could put an APPLICATION record in front of the handshake and its body was delivered as response data ahead of the real one, past every certificate check. The client now gates records by the handshake phase — before any keys exist only handshake, alert and the middlebox change_cipher_spec are accepted, and anything else is fatal with alert 10, the session left in Failed.",
+      "quote": "\"application data before the handshake has keys\"",
+      "file": "tests/record_phase.rs"
     },
     {
       "id": "tls-after-failure",

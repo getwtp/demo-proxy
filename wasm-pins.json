@@ -11,9 +11,9 @@
     {
       "name": "wtls.wasm",
       "repo": "getwtp/wtls",
-      "version": "v0.1.2",
-      "bytes": 628663,
-      "sha256": "221c32ba840b4957baf12e902be522b47926d5fc342a6d5fa26dccb80e90d3a8"
+      "version": "v0.1.3",
+      "bytes": 629595,
+      "sha256": "1ca35446013a93c68e4991257422bedbe7a9d4f22d297d96659079b4b27f09b6"
     },
     {
       "name": "rewriter.wasm",
