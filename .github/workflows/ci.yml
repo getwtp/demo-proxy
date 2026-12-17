@@ -34,6 +34,10 @@ jobs:
         run: node --test test/wire.test.mjs
       - name: the dev server's teardown kills the listener and not the gate
         run: node --test test/teardown.test.mjs
+      - name: the vendored worker is the reference worker, byte for byte
+        env:
+          DRIFT_NETWORK: "1"
+        run: node --test test/drift.test.mjs
       - name: build (verify the pinned wasm, bundle the worker and the shell)
         run: node build.mjs
       - name: the coverage page has a source for every sentence
