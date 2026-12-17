@@ -89,9 +89,43 @@ export default {
       });
     }
 
-    return env.ASSETS.fetch(request);
+    const served = await env.ASSETS.fetch(request);
+    // The asset layer answers an unknown path with an empty 404 and no content
+    // type, and a browser shows that as its own network-error page rather than as
+    // a document on this origin. Say what happened instead, in this product's
+    // words — the same reason the /sw/ answer above exists.
+    if (served.status === 404) {
+      return new Response(notFoundPage(url.pathname), {
+        status: 404,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+    return served;
   },
 };
+
+function notFoundPage(pathname) {
+  const shown = pathname.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  return `<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>demo-proxy: nothing at this address</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.6 ui-sans-serif, system-ui, sans-serif; margin: 0; display: grid; place-items: center;
+         min-height: 100vh; background: Canvas; color: CanvasText; }
+  main { max-width: 34rem; padding: 2rem; }
+  h1 { font-size: 1.15rem; margin: 0 0 .75rem; }
+  code { background: color-mix(in srgb, CanvasText 8%, Canvas); padding: .1rem .3rem; border-radius: 4px; }
+  a { color: inherit; }
+</style>
+<main>
+  <h1>Nothing is served at this address.</h1>
+  <p><code>${shown}</code> is not a page this Worker serves. A proxied page lives under
+  <code>/sw/</code>, and the shell is <code>/</code>.</p>
+  <p><a href="/">Open the shell</a></p>
+</main>`;
+}
 
 async function asBytes(data) {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
