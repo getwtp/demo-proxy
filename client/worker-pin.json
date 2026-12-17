@@ -9,8 +9,7 @@
     "token.js": "618ad51c7b1ef6a83d645b8ea8ab175c37fb789757f38d66dc7d756b72f982bf",
     "proxy-url.js": "c29b26e44e04b4a6a88e5e6e9e358f71613c63e642fdd8582c176f1d57adfe97",
     "bind.js": "33118198de2f1d76727732a9aeeaf315ecf9a116d4d31714d997c0245d0f5d92",
-    "jar.js": "0f48ce051bff0ad74b95e6c03c2e1cae8d2ee9eee67db808d4a179f0dffb8e83",
-    "request.js": "356a315168f7048bea0009f6dfff15edf12701612e30e23b7410dbb8585c1e85"
+    "jar.js": "0f48ce051bff0ad74b95e6c03c2e1cae8d2ee9eee67db808d4a179f0dffb8e83"
   },
   "shells": {
     "sw.js": {
@@ -46,6 +45,18 @@
         {
           "what": "the shell's chrome, tabs, history and settings, which the reference harness does not have",
           "probe": "function createTab("
+        }
+      ]
+    },
+    "request.js": {
+      "differs": [
+        {
+          "what": "a refusal carries this product's name, not the reference's",
+          "probe": "demo-proxy: ${method} cannot be carried"
+        },
+        {
+          "what": "the user-agent is a parameter, so the shell's diagnostics can say what it sent",
+          "probe": "userAgent = \"wayfarer-browser/0.1\""
         }
       ]
     }

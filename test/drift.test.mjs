@@ -105,6 +105,28 @@ test("the pinned upstream still has the bytes this copy claims", async (t) => {
   }
 });
 
+test("the shipped worker's request line carries the target, never the token", async () => {
+  // The invariant Marlowe asked to see asserted rather than reasoned about. The
+  // shipped request builder and the shipped URL decoder are the pair in question,
+  // and the token they are given here is a real one.
+  const { createTokens } = await import("../client/token.js");
+  const { targetFor } = await import("../client/proxy-url.js");
+  const { requestHead } = await import("../client/request.js");
+  const tokens = createTokens();
+  const { token } = tokens.mint("http://127.0.0.1:8080/dir/page");
+  const at = `/sw/${token}/${encodeURIComponent("http://127.0.0.1:8080/a/b?q=1")}`;
+  const parsed = targetFor(at, "", tokens);
+  assert.equal(parsed.ok, true);
+  const head = requestHead(new Request(`https://shell.test${at}`), parsed.target, {
+    cookie: null,
+    length: 0,
+    userAgent: "demo-proxy/0.1",
+  });
+  assert.equal(head.split("\r\n")[0], "GET /a/b?q=1 HTTP/1.1");
+  assert.ok(!head.includes(token), "the token reached the origin");
+  assert.ok(!head.includes("wt1_"), "some form of the token reached the origin");
+});
+
 test("the shipped worker verifies a token before the jar answers", () => {
   const worker = read("sw.js");
   const verified = worker.indexOf("targetFor(url.pathname");
