@@ -92,4 +92,8 @@ jobs:
         with:
           name: browser-gate-screenshots
           path: test/.out
+          # `test/.out` is a hidden directory, and v4 skips those by default: the
+          # gate wrote six screenshots and the upload step reported "No files were
+          # found" on the run that was killed after its 33/33.
+          include-hidden-files: true
           if-no-files-found: ignore
