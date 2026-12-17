@@ -2,7 +2,7 @@
   "why": "The worker's security code is not copied by hand. Every file listed under `shared` is byte-identical to getwtp/wayfarer at `upstream.commit`, and its digest is here so a local edit cannot pass unnoticed. `shells` names the files that must differ, what each difference is, and a probe that proves the difference still exists; anything not listed is not allowed to differ.",
   "upstream": {
     "repo": "getwtp/wayfarer",
-    "commit": "3ec9cebd185e1187020342c67afe926416b0a8dd"
+    "commit": "4bd92ca16bbd63a97b8de05ec8173f510e9a1747"
   },
   "shared": {
     "token.js": "618ad51c7b1ef6a83d645b8ea8ab175c37fb789757f38d66dc7d756b72f982bf",
@@ -10,7 +10,8 @@
     "bind.js": "ece9000b665dc5f3370ab98d687ec728bbffa34dec56dfc145d7680096c95d01",
     "jar.js": "e62857ed536b23f8e1bb3eb02b5eeecc5ec0d71dce0ab07d47b361630fec2f06",
     "head.js": "1f8bb7115060936402efe447334c550c35f849cec794a0cd7c586ff596fe8db3",
-    "bind-gate.js": "11835b84e91a31badf2edc2c768bcc8aea5b837e62888a076058bef3d1396b2b"
+    "bind-gate.js": "11835b84e91a31badf2edc2c768bcc8aea5b837e62888a076058bef3d1396b2b",
+    "channel.js": "78f7e90a136c87a2b4d3689acf0c9adafcf4d54547c5f98c27b16939f77aaa5a"
   },
   "shells": {
     "sw.js": {
