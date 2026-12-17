@@ -1,0 +1,13 @@
+# Headers for the static assets, which Cloudflare applies where it serves them.
+#
+# The shell is the one document that may ask the service worker for a token, and
+# a page the worker proxies runs on this same origin — so the shell is the one
+# document a proxied page must not be able to script. client/bind-gate.js refuses
+# every client but the shell by path; this header is the other half of that fix,
+# and it is what leaves `window.open("/")` from a proxied page with a reference it
+# cannot read or eval. A host that vendors this worker has to carry both, which is
+# why test/mint-gate.mjs asserts the header on the document it serves.
+/
+  Cross-Origin-Opener-Policy: same-origin
+/index.html
+  Cross-Origin-Opener-Policy: same-origin

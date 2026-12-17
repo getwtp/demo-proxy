@@ -20,6 +20,8 @@ import { plainChannel, secureChannel } from "./channel.js";
 import { PREFIX, mapUrl, mapRefresh, mapBody } from "./rewrite.js";
 import { BIND, BOUND, TTL_MS, createTokens } from "./token.js";
 import { targetFor, refusal } from "./proxy-url.js";
+import { findHeadEnd, headLines, isFieldValue } from "./head.js";
+import { mayMint } from "./bind-gate.js";
 import { REQUEST_CAP, HOP_BY_HOP, isCarryable, notCarried, tooLarge, readRequest, requestHead } from "./request.js";
 
 const BUILD = "0.1.0";
@@ -65,20 +67,13 @@ self.addEventListener("message", (event) => {
   }
 });
 
-// Only the shell asks. A proxied page shares this origin, so the client's own URL
-// is the check that matters: under /sw/ it is somebody else's page. It has to be
-// a top-level window as well, which is what keeps a page from laundering the same
-// request through a worker client of its own.
+// Only the shell asks. A proxied page shares this origin and can create `/sw` and
+// `/swx` clients — neither of them under /sw/ — so "not under the prefix" is not
+// an identity: bind-gate.js decides which document is the shell, and answers with
+// a phase rather than a yes.
 function bindOrigin(source, target, ttl) {
-  let asked = null;
-  try {
-    asked = source ? new URL(source.url) : null;
-  } catch {
-    asked = null;
-  }
-  if (!source || source.frameType !== "top-level" || !asked || asked.pathname.startsWith(PREFIX)) {
-    return { type: BOUND, ok: false, reason: "not-the-shell" };
-  }
+  const gate = mayMint(source, self.location.href);
+  if (!gate.ok) return { type: BOUND, ok: false, reason: gate.phase };
   let wanted;
   try {
     wanted = new URL(String(target));
@@ -400,13 +395,6 @@ async function proxy(request) {
   }
 }
 
-function findHeadEnd(buf) {
-  for (let i = 0; i + 3 < buf.length; i++) {
-    if (buf[i] === 0x0d && buf[i + 1] === 0x0a && buf[i + 2] === 0x0d && buf[i + 3] === 0x0a) return i;
-  }
-  return -1;
-}
-
 function concat(a, b) {
   const out = new Uint8Array(a.length + b.length);
   out.set(a, 0);
@@ -420,17 +408,17 @@ async function readHead(channel, target, prefix) {
     const chunk = await channel.read();
     if (chunk.length === 0) throw new Error("the origin ended the stream before the response headers");
     buf = concat(buf, chunk);
-    const at = findHeadEnd(buf);
-    if (at >= 0) {
-      const text = new TextDecoder("latin1").decode(buf.subarray(0, at));
-      return { ...parseHead(text, target, prefix), first: buf.subarray(at + 4) };
+    const end = findHeadEnd(buf);
+    if (end) {
+      const text = new TextDecoder("latin1").decode(buf.subarray(0, end.at));
+      return { ...parseHead(text, target, prefix), first: buf.subarray(end.at + end.skip) };
     }
     if (buf.length > 65_536) throw new Error("the response headers were larger than 64 KiB");
   }
 }
 
 function parseHead(text, target, prefix) {
-  const lines = text.split("\r\n");
+  const lines = headLines(text);
   const m = /^HTTP\/1\.[01] (\d{3})(?: (.*))?$/.exec(lines[0]);
   if (!m) throw new Error("the origin's status line was not HTTP/1.x");
   const status = Number(m[1]);
@@ -445,6 +433,10 @@ function parseHead(text, target, prefix) {
     if (colon <= 0) continue;
     const name = line.slice(0, colon).trim().toLowerCase();
     const value = line.slice(colon + 1).trim();
+    // A field whose value carries a control byte has no meaning this worker can
+    // carry: it is a line terminator somewhere, so it is dropped rather than
+    // passed on in a shape the next hop reads differently.
+    if (!isFieldValue(name) || !isFieldValue(value)) continue;
     if (name === "set-cookie") {
       cookies.push(value);
       continue;

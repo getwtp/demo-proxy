@@ -826,7 +826,12 @@ async function startWorker() {
     return false;
   }
   try {
-    await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+    // Which document may mint: the worker refuses every client but this one, and
+    // its path is how the worker knows. A proxied page can create `/sw` and
+    // `/swx` clients; it is not this one.
+    const script = new URL("/sw.js", location.href);
+    script.searchParams.set("shell", location.pathname);
+    await navigator.serviceWorker.register(script, { scope: "/", updateViaCache: "none" });
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {
       await new Promise((resolve) => {
