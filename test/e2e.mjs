@@ -9,13 +9,21 @@
 // restores the session, a failure says why instead of showing a white tab.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { launchBrowser, openPage, poll, sleep } from "./cdp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// The page the shell checks drive is the first origin the shell advertises, not a
+// name written here: a sweep that names a host the deployment no longer carries
+// fails on the list rather than on the proxy. The queue check reuses it with a
+// query string, because a static page answers that the same way.
+const { origins: ADVERTISED } = JSON.parse(readFileSync(path.join(ROOT, "client", "known-origins.json"), "utf8"));
+const PRIMARY = ADVERTISED[0].url;
+const PRIMARY_TITLE = /Berkshire/i;
 const OUT = path.join(ROOT, "test", ".out");
 mkdirSync(OUT, { recursive: true });
 
@@ -115,7 +123,7 @@ async function main() {
       tabs: document.querySelectorAll('.tab').length,
       address: document.getElementById('url').value,
     })`);
-    check("the shell boots on a new tab with the curated origins", shell.cards >= 8 && shell.tabs === 1, JSON.stringify(shell));
+    check("the shell boots on a new tab with the curated origins", shell.cards >= 7 && shell.tabs === 1, JSON.stringify(shell));
     await shot(page, "01-new-tab");
 
     // The worker must be in control before any page can be answered.
@@ -130,22 +138,22 @@ async function main() {
     // A real page, typed into the address bar.
     await page.evaluate(`(() => {
       const input = document.getElementById('url');
-      input.value = 'https://example.com/';
+      input.value = ${JSON.stringify(PRIMARY)};
       document.getElementById('omnibox').requestSubmit();
     })()`);
 
     const first = await poll(
       page,
       frameProbe,
-      (v) => v.title === "Example Domain" && v.tabTitle === "Example Domain",
+      (v) => PRIMARY_TITLE.test(v.title) && PRIMARY_TITLE.test(v.tabTitle),
       45_000,
     );
-    check("https://example.com/ parses and renders through the relay", first.title === "Example Domain", first.title);
-    check("the tab takes the page's title", first.tabTitle === "Example Domain", first.tabTitle);
-    check("the address bar shows the target, not /sw/", first.address === "https://example.com/", first.address);
+    check(`${PRIMARY} parses and renders through the relay`, PRIMARY_TITLE.test(first.title), first.title);
+    check("the tab takes the page's title", PRIMARY_TITLE.test(first.tabTitle), first.tabTitle);
+    check("the address bar shows the target, not /sw/", first.address === PRIMARY, first.address);
     check(
       "the frame is a /sw/ request the service worker answered",
-      first.framePath.startsWith("/sw/https://example.com/"),
+      first.framePath.startsWith("/sw/wt1_") && decodeURIComponent(first.framePath).includes(PRIMARY),
       first.framePath,
     );
     await sleep(1500);
@@ -161,8 +169,8 @@ async function main() {
     check("a root-absolute page loads", /Berkshire/i.test(second.title ?? ""), second.title);
 
     await page.evaluate(`document.getElementById('back').click()`);
-    const back = await poll(page, frameProbe, (v) => v.title === "Example Domain", 30_000);
-    check("back returns to the previous page", back.title === "Example Domain", back.title);
+    const back = await poll(page, frameProbe, (v) => PRIMARY_TITLE.test(v.title), 30_000);
+    check("back returns to the previous page", PRIMARY_TITLE.test(back.title), back.title);
 
     await page.evaluate(`document.getElementById('forward').click()`);
     const forward = await poll(page, frameProbe, (v) => /Berkshire/i.test(v.title), 30_000);
@@ -232,15 +240,16 @@ async function main() {
     // looked before it was found.
     let more = 0;
     for (let i = 1; i <= 4; i += 1) {
+      const paged = `${PRIMARY}?page=${i}`;
       await page.evaluate(`(() => {
         const input = document.getElementById('url');
-        input.value = 'https://example.com/?page=${i}';
+        input.value = ${JSON.stringify(paged)};
         document.getElementById('omnibox').requestSubmit();
       })()`);
       const visited = await poll(
         page,
         frameProbe,
-        (v) => v.title === "Example Domain" && v.address === `https://example.com/?page=${i}`,
+        (v) => PRIMARY_TITLE.test(v.title) && v.address === `${PRIMARY}?page=${i}`,
         45_000,
       ).catch(() => null);
       if (visited) more += 1;

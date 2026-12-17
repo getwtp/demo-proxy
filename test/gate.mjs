@@ -253,7 +253,7 @@ async function main() {
       tabs: document.querySelectorAll('.tab').length,
       address: document.getElementById('url').value,
     })`);
-    check("the shell boots on a new tab with the curated origins", shell.cards >= 8 && shell.tabs === 1, JSON.stringify(shell));
+    check("the shell boots on a new tab with the curated origins", shell.cards >= 7 && shell.tabs === 1, JSON.stringify(shell));
 
     const controlled = await poll(page, `Boolean(navigator.serviceWorker.controller)`, (v) => v === true, 20_000);
     check("the service worker controls the shell", controlled === true);

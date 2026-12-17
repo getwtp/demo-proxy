@@ -180,6 +180,10 @@ export function checkSources(html, map, { quiet = false } = {}) {
 function requiredIds(map) {
   const missing = [];
   const ids = new Set(map.claims.map((claim) => claim.id));
+  // One row per advertised origin, counted from the list the shell serves: a
+  // number written here would go stale the day the list changes, and a checker
+  // that demands rows the data does not have fails on the change.
+  const origins = JSON.parse(readFileSync(path.join(ROOT, "client", "known-origins.json"), "utf8")).origins.length;
   const want = [
     "generated",
     "origins-method",
@@ -205,7 +209,7 @@ function requiredIds(map) {
     "platform-relay-url",
     "demos-honest",
   ];
-  for (let index = 1; index <= 9; index += 1) want.push(`origin-${index}`);
+  for (let index = 1; index <= origins; index += 1) want.push(`origin-${index}`);
   for (let index = 1; index <= 9; index += 1) want.push(`rewriter-attr-${index}`);
   for (const id of want) if (!ids.has(id)) missing.push(id);
   return missing;
