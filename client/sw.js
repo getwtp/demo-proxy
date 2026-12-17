@@ -89,7 +89,13 @@ function bindOrigin(source, target) {
     return { type: BOUND, ok: false, reason: "bad-origin" };
   }
   const minted = tokens.mint(wanted);
-  return { type: BOUND, ok: true, token: minted.token, origin: minted.origin, expires: minted.expires };
+  return {
+    type: BOUND,
+    ok: true,
+    token: minted.token,
+    origin: minted.origin,
+    expires: minted.expires,
+  };
 }
 
 self.addEventListener("fetch", (event) => {
