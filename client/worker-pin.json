@@ -1,0 +1,72 @@
+{
+  "why": "The worker's security code is not copied by hand. Every file listed under `shared` is byte-identical to getwtp/wayfarer at `upstream.commit`, and its digest is here so a local edit cannot pass unnoticed. `shells` names the files that must differ, what each difference is, and a probe that proves the difference still exists; anything not listed is not allowed to differ.",
+  "upstream": {
+    "repo": "getwtp/wayfarer",
+    "commit": "6a7382c4fe183b33563a9ce6677833177700562c",
+    "branch": "browser/proxy-token-boundary"
+  },
+  "shared": {
+    "token.js": "618ad51c7b1ef6a83d645b8ea8ab175c37fb789757f38d66dc7d756b72f982bf",
+    "proxy-url.js": "c29b26e44e04b4a6a88e5e6e9e358f71613c63e642fdd8582c176f1d57adfe97",
+    "bind.js": "ece9000b665dc5f3370ab98d687ec728bbffa34dec56dfc145d7680096c95d01",
+    "jar.js": "0f48ce051bff0ad74b95e6c03c2e1cae8d2ee9eee67db808d4a179f0dffb8e83"
+  },
+  "shells": {
+    "sw.js": {
+      "differs": [
+        {
+          "what": "the relay endpoint comes from the shell's saved config, not from the worker's own query string",
+          "probe": "function normalizeRelay("
+        },
+        {
+          "what": "per-request diagnostics posted back to the shell",
+          "probe": "function report(entry, final)"
+        },
+        {
+          "what": "failure pages instead of bare text for a dial or TLS failure",
+          "probe": "function failure(phase, reason, target, secure, relay)"
+        }
+      ]
+    },
+    "rewrite.js": {
+      "differs": [
+        {
+          "what": "the rewriter asset is served at /wasm/rewriter.wasm here, and /rewriter.wasm in the reference",
+          "probe": "const REWRITER = \"/wasm/rewriter.wasm\";"
+        },
+        {
+          "what": "this copy has no streaming pass: the shell refuses a body past its cap instead of mapping it in chunks",
+          "probe": "export async function mapBody("
+        }
+      ]
+    },
+    "app.js": {
+      "differs": [
+        {
+          "what": "the shell's chrome, tabs, history and settings, which the reference harness does not have",
+          "probe": "function createTab("
+        }
+      ]
+    },
+    "request.js": {
+      "differs": [
+        {
+          "what": "a refusal carries this product's name, not the reference's",
+          "probe": "demo-proxy: ${method} cannot be carried"
+        },
+        {
+          "what": "the user-agent is a parameter, so the shell's diagnostics can say what it sent",
+          "probe": "userAgent = \"wayfarer-browser/0.1\""
+        }
+      ]
+    }
+  },
+  "forbidden_in_shells": [
+    "function targetFor(",
+    "function createTokens(",
+    "export function createJar("
+  ],
+  "duplicated_in_both_shells": [
+    "bindOrigin"
+  ]
+}

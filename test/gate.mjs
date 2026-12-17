@@ -275,17 +275,23 @@ async function main() {
     check("a fixture origin parses and renders through the relay", first.title === "Fixture Home", first.title);
     check("the tab takes the page's title", first.tabTitle === "Fixture Home", first.tabTitle);
     check("the address bar shows the target, not /sw/", first.address === `${fixtures.plain.origin}/`, first.address);
+    // The frame is one the worker minted a token for: /sw/<token>/<one encoded
+    // segment holding the whole target>.
+    const token = first.framePath.split("/")[2] ?? "";
+    const at = `/sw/${token}/`;
     check(
       "the frame is a /sw/ request the service worker answered",
-      first.framePath.startsWith(`/sw/${fixtures.plain.origin}/`),
+      first.framePath.startsWith(at) &&
+        first.framePath.slice(at.length) === encodeURIComponent(`${fixtures.plain.origin}/`),
       first.framePath,
     );
+    check("the frame's URL carries a minted token, not the target as segments", /^wt1_[0-9a-f]{32}\.[\w-]+$/.test(token), token);
     await shot(page, "gate-01-home");
 
     // The request-body path through this shell: a POST whose bytes the origin
     // echoes back, a HEAD with no body, and a body past the 1 MiB bound refused
     // at the page with the sentence, never truncated upstream.
-    const echoUrl = `/sw/${fixtures.plain.origin}/echo`;
+    const echoUrl = `${at}${encodeURIComponent(`${fixtures.plain.origin}/echo`)}`;
     const posted = await page.evaluate(`(async () => {
       const answer = await fetch(${JSON.stringify(echoUrl)}, {
         method: 'POST',
@@ -324,7 +330,11 @@ async function main() {
         const sheet = doc.styleSheets[0];
         let background = 'none';
         try { background = sheet?.cssRules[0]?.style?.backgroundImage ?? 'none'; } catch {}
+        const framePath = [...document.querySelectorAll('.pane')]
+          .find((p) => !p.hidden)
+          ?.querySelector('iframe')?.contentWindow.location.pathname ?? '';
         return {
+          framePath,
           deep: doc.getElementById('deep')?.getAttribute('href') ?? '',
           external: doc.getElementById('external')?.getAttribute('href') ?? '',
           relative: doc.getElementById('relative')?.getAttribute('href') ?? '',
@@ -336,9 +346,13 @@ async function main() {
       45_000,
     );
     const origin = fixtures.plain.origin;
+    // Every navigation mints its own token, so the page under test has its own:
+    // reading it here is what makes these checks about the rewritten URL and not
+    // about the tab's first one.
+    const pageAt = `/sw/${rewritten.framePath.split("/")[2] ?? ""}/`;
     check(
       "a root-absolute link stays inside the prefix",
-      rewritten.deep === `/sw/${origin}/deep/next`,
+      rewritten.deep === `${pageAt}${origin}/deep/next`,
       rewritten.deep,
     );
     check(
@@ -349,7 +363,7 @@ async function main() {
     check("a relative link is left alone", rewritten.relative === "relative.html", rewritten.relative);
     check(
       "a CSS url() is mapped into the prefix",
-      rewritten.background.includes(`/sw/${origin}/img/bg.png`),
+      rewritten.background.includes(`${pageAt}${origin}/img/bg.png`),
       rewritten.background,
     );
     check("a prefixed image loads", rewritten.pixel > 0, String(rewritten.pixel));
@@ -461,7 +475,9 @@ async function main() {
     const refused = await poll(
       page,
       frameProbe,
-      (v) => v.framePath.includes(`127.0.0.1:${fixtures.refusedPort}/`) && Boolean(v.error),
+      // The frame's path holds the target percent-encoded, so the port has to be
+      // looked for in that form.
+      (v) => v.framePath.includes(encodeURIComponent(`127.0.0.1:${fixtures.refusedPort}/`)) && Boolean(v.error),
       45_000,
     ).catch((error) => ({ error: null, bodyText: error.message }));
     check("a refused connection shows a named failure surface", Boolean(refused.error), String(refused.error));
@@ -479,7 +495,7 @@ async function main() {
     const tls = await poll(
       page,
       frameProbe,
-      (v) => v.framePath.includes(`127.0.0.1:${fixtures.tls.port}/`) && Boolean(v.error),
+      (v) => v.framePath.includes(encodeURIComponent(`127.0.0.1:${fixtures.tls.port}/`)) && Boolean(v.error),
       45_000,
     ).catch((error) => ({ error: null, bodyText: error.message }));
     check("an untrusted TLS chain is a named tls failure", tls.error === "tls", String(tls.error));
