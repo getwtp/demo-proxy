@@ -1,7 +1,7 @@
 {
   "provenance": {
     "repo": "getwtp/rewriter",
-    "commit": "d2ba76d9648c03278d09a8e3c7b972afb49f1002",
+    "commit": "ba6a0557e2579e0d908dc2f1b6ee721d60de1974",
     "imported": "2026-12-17",
     "importedBy": "scripts/import-rewriter.mjs"
   },
@@ -44,9 +44,9 @@
     "item": "<meta http-equiv=\"refresh\">"
   },
   "notMapped": {
-    "source": "src/lib.rs",
-    "kind": "a URL built in JavaScript",
-    "quote": "Strings in JavaScript are the"
+    "source": "client/rewrite.js",
+    "kind": "the shell's worker calls only the HTML and CSS passes",
+    "quote": "wasm.rwa_rewrite_css : wasm.rwa_rewrite_html"
   },
   "bodyCap": {
     "source": "src/lib.rs",
