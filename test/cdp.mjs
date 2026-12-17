@@ -27,7 +27,7 @@ function findBrowser() {
   return candidates.find((c) => fs.existsSync(c)) ?? null;
 }
 
-export async function launchBrowser() {
+export async function launchBrowser({ extraArgs = [] } = {}) {
   const exe = findBrowser();
   if (!exe) throw new Error("no Chrome or Edge found; set CHROME=/path/to/chrome");
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "wayfarer-browser-"));
@@ -38,6 +38,7 @@ export async function launchBrowser() {
       // CI runners restrict unprivileged user namespaces, so Chrome's own
       // sandbox cannot start there; locally we keep it.
       ...(process.env.CI ? ["--no-sandbox"] : []),
+      ...extraArgs,
       "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",

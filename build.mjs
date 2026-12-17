@@ -136,7 +136,7 @@ step("bundle the shell");
 await bundle("app.js", "esm");
 
 step("copy the static shell");
-for (const name of ["index.html", "style.css", "known-origins.json", "app.webmanifest"]) {
+for (const name of ["index.html", "style.css", "known-origins.json", "app.webmanifest", "_headers"]) {
   await copyFile(path.join(CLIENT, name), path.join(PUBLIC, name));
 }
 

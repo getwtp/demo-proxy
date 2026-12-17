@@ -49,6 +49,7 @@ the app; the last is a pre-release sweep of the public web.
 |---|---|---|---|
 | `npm run test:wire` | the relay's codec, policy and queue — 14 tests, pure bytes | none | CI, every push and pull request |
 | `npm run test:gate` | the whole path in a real browser against **origins the gate serves itself on 127.0.0.1**: shell, service worker, `wtp.wasm`, `wtls.wasm`, `rewriter.wasm`, the Worker's 101 and relay | loopback only | CI, every push and pull request |
+| `npm run test:mint-gate` | who may mint a token, and what a bare LF in a header field does: a proxied page's `/sw`, `/swx`, `/sw.js` and shell-document clients, then the origin's own copy of the request head | loopback only | CI, every push and pull request |
 | `npm run test:coverage:sources` | every sentence on the generated coverage page has a source, and the gate rejects a hand-added one | none | CI, every push and pull request |
 | `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
@@ -380,12 +381,16 @@ quote was checked there.
 | `worker/wire.js` | WTP draft 01 framing, server side. Pure bytes; no sockets. |
 | `client/sw.js` | The service worker: `/sw/<url>`, TLS, rewriting, cookie jar, diagnostics, failure pages. |
 | `client/{wtp,tls,channel,body,jar,rewrite,request}.js` | The browser's wasm faces and the request path, from `getwtp/wayfarer`'s `browser/`. |
+| `client/{head,bind-gate}.js` | What one header field is (one rule for both readers), and which client may be minted for. Pinned to the reference worker, like `jar.js`. |
+| `client/_headers` | `Cross-Origin-Opener-Policy: same-origin` on the shell document: the half of the mint gate that the worker cannot enforce by path. |
 | `client/{index.html,app.js,style.css}` | The shell. |
 | `client/known-origins.json` | The verified origin list, and when it was last checked. |
 | `wasm-pins.json` | The three wasm assets, pinned by release tag and SHA-256. The build's fail-closed input. |
 | `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies `RELAY_URL`. |
 | `test/fixtures.mjs` | The origins the browser gate serves itself, on 127.0.0.1: plain, TLS and refused. |
 | `test/gate.mjs` | The CI browser gate: the whole path against those fixtures. Deterministic. |
+| `test/mint-gate.mjs` | The mint gate and the bare-LF read, over this repository's own copy, with an origin that keeps the request head it was sent. |
+| `test/bind-gate.test.mjs` | The same decision at unit level, including the phase for a worker that was never told its shell. |
 | `test/e2e.mjs` | The pre-release sweep: the same path against the seven advertised origins. |
 | `test/cdp.mjs` | Headless Chrome over the DevTools protocol, no dependencies. |
 | `.github/workflows/ci.yml` | Two jobs: `relay-and-build`, and `browser-gate`. |
@@ -400,6 +405,23 @@ quote was checked there.
   Worker must never set it, and `/api/info` reports it if one does.
 - `ALLOWED_HOSTS` pins a deployment to a list (suffix matching, `*.example.com` for a wildcard). A
   public demo should pin it.
+
+### Who may ask for a token
+
+A token binds one origin to one document, and the jar answers under the origin the token names — so a
+token somebody else's page did not ask for is that origin's content, with its cookies, handed to a page
+the Worker was only carrying. The shell asks for one per page it opens; every other client is refused.
+
+The refusal is by document, not by URL shape: the shell declares its own path when it registers the
+worker (`/sw.js?shell=/`), and `client/bind-gate.js` mints only for a top-level client at exactly that
+path. A proxied page runs on this origin, so `/sw`, `/swx`, `/sw.js` and `about:blank` are all clients
+it can create; none of them is the shell, and each is answered with a phase (`no-shell` when the worker
+was never told its shell, `not-the-shell` otherwise) rather than with an origin. `npm run test:mint-gate`
+drives those shapes in a real browser and spends whatever comes back.
+
+A path cannot stop the last shape — a proxied page opening the shell itself — so the shell document is
+served with `Cross-Origin-Opener-Policy: same-origin` (`client/_headers`). Both halves ship together: a
+host that vendors `client/sw.js` without the header has the refusal and not the separation.
 
 ### Pinned origins
 

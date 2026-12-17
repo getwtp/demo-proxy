@@ -2,14 +2,15 @@
   "why": "The worker's security code is not copied by hand. Every file listed under `shared` is byte-identical to getwtp/wayfarer at `upstream.commit`, and its digest is here so a local edit cannot pass unnoticed. `shells` names the files that must differ, what each difference is, and a probe that proves the difference still exists; anything not listed is not allowed to differ.",
   "upstream": {
     "repo": "getwtp/wayfarer",
-    "commit": "6a7382c4fe183b33563a9ce6677833177700562c",
-    "branch": "browser/proxy-token-boundary"
+    "commit": "3ec9cebd185e1187020342c67afe926416b0a8dd"
   },
   "shared": {
     "token.js": "618ad51c7b1ef6a83d645b8ea8ab175c37fb789757f38d66dc7d756b72f982bf",
     "proxy-url.js": "c29b26e44e04b4a6a88e5e6e9e358f71613c63e642fdd8582c176f1d57adfe97",
     "bind.js": "ece9000b665dc5f3370ab98d687ec728bbffa34dec56dfc145d7680096c95d01",
-    "jar.js": "0f48ce051bff0ad74b95e6c03c2e1cae8d2ee9eee67db808d4a179f0dffb8e83"
+    "jar.js": "e62857ed536b23f8e1bb3eb02b5eeecc5ec0d71dce0ab07d47b361630fec2f06",
+    "head.js": "1f8bb7115060936402efe447334c550c35f849cec794a0cd7c586ff596fe8db3",
+    "bind-gate.js": "11835b84e91a31badf2edc2c768bcc8aea5b837e62888a076058bef3d1396b2b"
   },
   "shells": {
     "sw.js": {
@@ -64,7 +65,8 @@
   "forbidden_in_shells": [
     "function targetFor(",
     "function createTokens(",
-    "export function createJar("
+    "export function createJar(",
+    "function findHeadEnd("
   ],
   "duplicated_in_both_shells": [
     "bindOrigin"

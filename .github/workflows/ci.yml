@@ -31,7 +31,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: the relay's codec, policy and queue
-        run: node --test test/wire.test.mjs test/token.test.mjs
+        run: node --test test/wire.test.mjs test/token.test.mjs test/bind-gate.test.mjs
       - name: the dev server's teardown kills the listener and not the gate
         run: node --test test/teardown.test.mjs
       - name: the vendored worker is the reference worker, byte for byte
@@ -86,6 +86,10 @@ jobs:
           node test/gate.mjs
           end=$(date +%s)
           echo "browser gate: $((end - start)) s wall, $($CHROME --version | sed 's/^[^0-9]*//'), on fixture origins served by the job" >> "$GITHUB_STEP_SUMMARY"
+      - name: who may mint, and what a bare LF does to a header field
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node test/mint-gate.mjs
       - name: the coverage page renders what the data says
         env:
           CHROME: /usr/bin/google-chrome
