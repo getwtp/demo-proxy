@@ -191,6 +191,8 @@ function requiredIds(map) {
     "request-body-cap",
     "body-cap",
     "request-corpus",
+    "shell-request-path",
+    "shell-request-gate",
     "cross-origin",
     "no-sandbox",
     "relay-sees",

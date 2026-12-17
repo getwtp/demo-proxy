@@ -67,14 +67,16 @@ can change shape between runs. What it asserts, all of it things a stranger woul
 - eight subresources through the relay's six-socket ceiling all load, because the relay queues the
   seventh instead of hanging it;
 - a streamed body arrives whole and closes its WTP stream, and the next page still gets a socket;
+- a POST lands with its body intact and the origin echoes it, a HEAD answers the head alone, and a body
+  past 1 MiB is refused with `413 wayfarer: request body over 1048576 bytes`;
 - a second tab, back/forward, a reload that restores both tabs, diagnostics with real byte counts, and
   the theme control;
 - a refused connection is a named `connect` surface, and an untrusted TLS chain is a named `tls`
   surface — never a white tab;
 - no uncaught exception in the shell.
 
-**Recorded wall time.** 27 checks, green. On the development machine (Windows, Chrome headless) the
-run takes **23 s** with a warm build and **48 s** when `wrangler dev` boots cold. In Actions the job
+**Recorded wall time.** 33 checks, green. On the development machine (Windows, Chrome headless) the
+run takes **18 s** with the `wrangler dev` boot included. In Actions the job
 has an 18-minute timeout and each run writes its own wall time into the job summary, so the number is
 read from the latest run rather than asserted here. The browser there is the runner image's own
 Google Chrome: installing Playwright's chromium with its apt dependencies took ten minutes on this
@@ -138,7 +140,7 @@ The distinction matters more than any adjective in this file.
 | Fact | Number | Where it comes from |
 |---|---|---|
 | Relay codec, policy and queue | 14/14 tests | `npm run test:wire`, 0.9 s |
-| The whole path in a browser, against local fixtures | **27/27 checks, 23 s** | `npm run test:gate`, this machine, 2026-12-16 (48 s on a cold `wrangler dev` boot) |
+| The whole path in a browser, against local fixtures | **33/33 checks, 18 s** | `npm run test:gate`, this machine, 2026-12-17 (boot included) |
 | The same path against nine real origins | 20/20 checks | `npm run test:sweep`, recorded in `client/known-origins.json` (`checked: 2026-12-16`) |
 | Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. |
 | Wasm this build ships | `wtp.wasm` 185 KiB, `wtls.wasm` 613 KiB, `rewriter.wasm` 41 KiB | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |
@@ -260,7 +262,7 @@ not been measured against this app, it says so.
 |---|---|---|
 | CPU per invocation | **10 ms free**, 30 s paid, 5 min max | The sharpest free-plan number, and **not measured for this app** — see the procedure above. A Worker WebSocket session is one invocation, so CPU accrues across its life rather than per page. Free-plan 10 ms is why Path B exists. |
 | Simultaneous outbound connections | **6 per request** | The other sharp number, and a documented platform fact. One WTP session may hold six origin sockets at once, so `MAX_STREAMS` defaults to 6 and the relay **queues** further `CONNECT`s (15 s, then `DEST_TIMEOUT`) instead of failing them. The browser gate proves eight subresources drain through it. This is the limit Path B removes. |
-| Memory | 128 MB per isolate | The relay holds at most a stream window (256 KiB) of unread bytes per stream plus its buffers; six streams is well under 2 MB. Nothing buffers a body in the Worker. |
+| Memory | 128 MB per isolate | The relay holds at most a stream window (256 KiB) of unread bytes per stream plus its buffers; six streams is well under 2 MB. Nothing buffers a whole response body in the Worker. The browser service worker holds a request body whole, bounded at 1 MiB, before it opens the stream. |
 | Subrequests | 50 free / more on paid | `connect()` sockets count. A page with more than 50 assets can exceed the free allowance; the paid allowance is far above what six sockets can use. |
 | Worker size | 64 MiB | We ship 42 KiB of bundled service worker and ~840 KiB of wasm as static assets; nowhere near. |
 | Static asset file size | 25 MiB | `wtls.wasm` is 613 KiB. |
@@ -372,7 +374,7 @@ quote was checked there.
 | `worker/relay.js` | The WTP server: dial, pump, flow control, the connection queue, the destination policy. |
 | `worker/wire.js` | WTP draft 01 framing, server side. Pure bytes; no sockets. |
 | `client/sw.js` | The service worker: `/sw/<url>`, TLS, rewriting, cookie jar, diagnostics, failure pages. |
-| `client/{wtp,tls,channel,body,jar,rewrite}.js` | The browser's wasm faces and the request path, from `getwtp/wayfarer`'s `browser/`. |
+| `client/{wtp,tls,channel,body,jar,rewrite,request}.js` | The browser's wasm faces and the request path, from `getwtp/wayfarer`'s `browser/`. |
 | `client/{index.html,app.js,style.css}` | The shell. |
 | `client/known-origins.json` | The verified origin list, and when it was last checked. |
 | `wasm-pins.json` | The three wasm assets, pinned by release tag and SHA-256. The build's fail-closed input. |

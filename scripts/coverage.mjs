@@ -336,6 +336,21 @@ const limitsSection = `
             quote: request.run.quote,
           }),
         })}
+        ${claim({
+          id: "shell-request-path",
+          text:
+            "This shell carries that path in client/request.js and client/sw.js, adapted from " +
+            `${request.provenance.repo}@${request.provenance.commit.slice(0, 7)}; the request path and the ` +
+            "shell's diagnostics share the same stream.",
+          source: file("client/request.js", "export const REQUEST_CAP = 1024 * 1024;"),
+        })}
+        ${claim({
+          id: "shell-request-gate",
+          text:
+            "The browser gate drives a POST through this shell and holds the body the origin echoes, a HEAD " +
+            "with no body, and a body past 1 MiB refused with the 413 sentence.",
+          source: run("test/gate.mjs", "a POST through the shell lands with its body intact", "2026-12-17"),
+        })}
       </section>`;
 
 // ---- refusals ---------------------------------------------------------------

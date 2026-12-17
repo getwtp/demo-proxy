@@ -279,6 +279,38 @@ async function main() {
     );
     await shot(page, "gate-01-home");
 
+    // The request-body path through this shell: a POST whose bytes the origin
+    // echoes back, a HEAD with no body, and a body past the 1 MiB bound refused
+    // at the page with the sentence, never truncated upstream.
+    const echoUrl = `/sw/${fixtures.plain.origin}/echo`;
+    const posted = await page.evaluate(`(async () => {
+      const answer = await fetch(${JSON.stringify(echoUrl)}, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'who=gate',
+      });
+      return { status: answer.status, text: await answer.text() };
+    })()`).catch((error) => ({ status: 0, text: error.message }));
+    const echoed = (() => { try { return JSON.parse(posted.text); } catch { return null; } })();
+    check("a POST through the shell lands with its body intact", posted.status === 200 && echoed?.method === "POST" && echoed?.body === "who=gate", posted.text.slice(0, 120));
+
+    const headed = await page.evaluate(`(async () => {
+      const answer = await fetch(${JSON.stringify(echoUrl)}, { method: 'HEAD' });
+      return { status: answer.status, text: await answer.text() };
+    })()`).catch((error) => ({ status: 0, text: error.message }));
+    check("HEAD answers the head alone, with no body", headed.status === 200 && headed.text === "", `${headed.status} ${JSON.stringify(headed.text)}`);
+
+    const oversized = await page.evaluate(`(async () => {
+      const answer = await fetch(${JSON.stringify(echoUrl)}, { method: 'POST', body: new Uint8Array(1048577) });
+      return { status: answer.status, text: await answer.text() };
+    })()`).catch((error) => ({ status: 0, text: error.message }));
+    check(
+      "a request body past 1 MiB is refused with the 413 sentence",
+      oversized.status === 413 && oversized.text.trim() === "wayfarer: request body over 1048576 bytes",
+      `${oversized.status} ${oversized.text.trim().slice(0, 80)}`,
+    );
+    await shot(page, "gate-01b-post");
+
     // Root-absolute URLs, HTML attributes and CSS url(), mapped into the prefix.
     await visit(page, `${fixtures.plain.origin}/root-absolute`);
     const rewritten = await poll(
