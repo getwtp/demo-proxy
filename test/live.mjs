@@ -23,6 +23,10 @@
 // - `/api/info` is fetched and printed. It describes the Worker's own route and
 //   is not a statement about the configured relay — a `posthouse` speaks no
 //   HTTP — so this script prints the body instead of asserting a target in it.
+//
+// Known and unfixed: the shell's service worker wedges after a few origins and
+// then answers nothing (getwtp/demo-proxy#21), so a failure here may be that
+// rather than the origin under test. The script reports it; it does not skip it.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
