@@ -457,6 +457,37 @@ async function main() {
 
     const errors = page.consoleLines.filter((line) => /\[exception\]|Uncaught/i.test(line));
     check("no uncaught exceptions in the shell", errors.length === 0, errors.slice(0, 2).join(" | "));
+
+    // The coverage page is only worth generating if the shell reaches it, and
+    // the href has to be the path the Worker's static-asset route serves: a
+    // mismatch is a 404 a reader finds and CI never does. So click it in the
+    // browser, off the new-tab footer, and compare what renders against what
+    // the server sends — this is the last check because it navigates away.
+    const served = await (await fetch(`${base}/coverage.html`)).text();
+    const servedOrigins = (served.match(/data-claim="origin-\d+"/g) ?? []).length;
+    const link = await page.evaluate(`(() => {
+      const a = document.querySelector('.newtab-foot a[href="/coverage.html"]');
+      return a ? { href: a.getAttribute('href'), text: a.textContent.trim() } : null;
+    })()`);
+    check("the new-tab footer links the coverage page", link?.href === "/coverage.html", String(link?.href));
+    check(
+      "the coverage link says what it is",
+      /carries/i.test(link?.text ?? "") && /not/i.test(link?.text ?? ""),
+      String(link?.text),
+    );
+    await page.evaluate(`document.querySelector('.newtab-foot a[href="/coverage.html"]')?.click()`);
+    const coverage = await poll(
+      page,
+      `({ title: document.title, origins: document.querySelectorAll('ul[data-list="origins"] > li').length })`,
+      (v) => v.title === "demo-proxy — coverage",
+      20_000,
+    ).catch((error) => ({ title: error.message, origins: 0 }));
+    check(
+      "the coverage link serves its page with every origin row",
+      servedOrigins > 0 && coverage.origins === servedOrigins,
+      `${coverage.title} · ${coverage.origins}/${servedOrigins} rows`,
+    );
+    await shot(page, "gate-06-coverage");
   } finally {
     await page?.close();
     await browser.close();
