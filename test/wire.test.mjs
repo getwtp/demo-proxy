@@ -327,3 +327,74 @@ test("a session that exhausts its CONNECT budget is told why", async () => {
   assert.ok(reset);
   assert.equal(decodeReset(reset.payload).code, CODE.QUOTA_EXCEEDED);
 });
+
+// The gate this exists for: a page with more subresources than the relay has
+// sockets. Workers allows six outbound sockets, so the seventh CONNECT waits —
+// and the page writes on that stream the moment it opens it, because it was
+// told the stream is open. On the parent those bytes were answered with
+// `INVALID_STREAM` ("no such stream"), which is a lie about a stream this relay
+// had accepted, and the page died on the first TLS record.
+test("bytes written on a queued stream are held and delivered, not refused", async () => {
+  const sockets = [];
+  const written = [];
+  const sent = [];
+  const reader = new FrameReader();
+  const relay = new Relay({
+    policy: { ports: [443], hosts: [], maxStreams: 1, maxConnects: 8 },
+    dial: async (host) => {
+      let end;
+      const socket = {
+        readable: new ReadableStream({
+          start(controller) {
+            end = () => controller.close();
+          },
+        }),
+        writable: new WritableStream({
+          write(chunk) {
+            written.push({ host, bytes: [...new Uint8Array(chunk)] });
+          },
+        }),
+        close() {},
+      };
+      sockets.push({ socket, end });
+      return socket;
+    },
+    send: (frame) => sent.push(...reader.push(frame)),
+    close: () => {},
+  });
+  relay.accept(PREFACE);
+  relay.start();
+  relay.accept(encodeFrame(FRAME.HELLO, 0, hello()));
+  const connect = (stream, host) => {
+    const w = new Writer();
+    w.u8(1);
+    w.u16(443);
+    w.string(host);
+    w.varint(0);
+    relay.accept(encodeFrame(FRAME.CONNECT, stream, w.bytes()));
+  };
+  const data = (stream, text) => relay.accept(encodeFrame(FRAME.DATA, stream, new TextEncoder().encode(text)));
+
+  connect(1, "first.example");
+  connect(2, "second.example");
+  await new Promise((r) => setTimeout(r, 40));
+  // The page does not wait for the slot: what it writes first is a ClientHello.
+  data(2, "hello-from-a-queued-stream");
+  await new Promise((r) => setTimeout(r, 40));
+
+  const refused = sent.filter((f) => f.type === FRAME.RESET && f.stream === 2);
+  assert.deepEqual(refused, [], "an accepted stream is not told it never existed");
+
+  sockets[0].end();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(
+    written.filter((w) => w.host === "second.example").map((w) => String.fromCharCode(...w.bytes)),
+    ["hello-from-a-queued-stream"],
+    "the queued stream's bytes reach its socket, in the order they came",
+  );
+  assert.ok(
+    sent.some((f) => f.type === FRAME.WINDOW && f.stream === 2),
+    "and the client is given its credit back only once the socket took the bytes",
+  );
+  relay.shutdown();
+});
