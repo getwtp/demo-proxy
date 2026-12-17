@@ -81,7 +81,7 @@ const stream = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><title>Fixture Stream</title></head>
 <body><h1>Fixture Stream</h1><p id="before">the body arrives in pieces</p></body></html>`;
 
-function plain(req, res) {
+async function plain(req, res) {
   const url = new URL(req.url, "http://127.0.0.1");
   const port = req.socket.localPort;
   switch (url.pathname) {
@@ -120,6 +120,16 @@ function plain(req, res) {
         setTimeout(tick, 40);
       };
       return tick();
+    }
+    case "/echo": {
+      // The request-body path: answer with the method and body the origin
+      // actually read, so the gate asserts the bytes reached it, not just that
+      // the worker returned 200.
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks).toString("utf8");
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ method: req.method, length: body.length, body }));
     }
     case "/":
     default:

@@ -1,0 +1,13 @@
+{
+  "checked": "2026-12-17",
+  "issue": "getwtp/posthouse#13",
+  "url": "https://github.com/getwtp/posthouse/issues/13",
+  "title": "relayd: admission of a new WebTransport user stalls under saturation",
+  "state": "open",
+  "finding": "a WebTransport session admitted while the relay is saturated can wedge until it is fixed; 9 of 9 probes never completed after the load ended and the relay went idle",
+  "quote": "\"issue\": \"getwtp/posthouse#13\"",
+  "underLoad": "3-4 of 20 probes never completed under load inside a 120 s bound",
+  "unloadedTail": "the earlier published 3.2 ms p50 / 13.9 ms p99 is the unloaded number",
+  "saturated": "p50 0.11-0.27 s and p99 0.25-0.58 s with up to 6 of 20 probes failing",
+  "note": "Quoted by the coverage page only as the state and the citation; the millisecond figures are recorded here so a claim that quotes them must carry unloaded or saturated beside it."
+}

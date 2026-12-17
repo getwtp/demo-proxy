@@ -1,0 +1,47 @@
+{
+  "provenance": {
+    "repo": "getwtp/wayfarer",
+    "commit": "450a1525d19817aed20cc004f6173ada8deb6156",
+    "merged": "wayfarer#105, 2026-12-17",
+    "retrieved": "2026-12-17",
+    "files": {
+      "methods": "browser/request.js",
+      "cap": "browser/request.js",
+      "refusal": "browser/request.js",
+      "run": "corpus/README.md"
+    },
+    "note": "The request half of the worker this shell's client/ is derived from. The quotes are checked against that checkout by test/coverage-sources.mjs when wayfarer is present, and recorded with repo and commit on CI."
+  },
+  "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+  "methodQuote": "const CARRYABLE = new Set([\"GET\", \"HEAD\", \"POST\", \"PUT\", \"PATCH\", \"DELETE\"]);",
+  "notCarried": "405 with a sentence naming the method",
+  "notCarriedQuote": "wayfarer: ${method} cannot be carried",
+  "cap": 1048576,
+  "capQuote": "export const REQUEST_CAP = 1024 * 1024;",
+  "capRefusal": "413 wayfarer: request body over 1048576 bytes",
+  "capRefusalQuote": "wayfarer: request body over ${cap} bytes",
+  "responseCap": "2 MiB",
+  "responseCapQuote": "buffers a body up to 2 MiB",
+  "run": {
+    "date": "2026-12-17",
+    "host": "DESKTOP-OKF8SI2 (Windows)",
+    "node": "24.12.0",
+    "engine": "Chromium, Firefox and WebKit",
+    "seconds": 31.7,
+    "cases": 24,
+    "checks": 230,
+    "skipped": 2,
+    "line": "230 passed, 0 known gaps, 0 fixed, 0 failing, 2 skipped",
+    "quote": "230 passed, 0 known gaps, 0 fixed, 0 failing, 2 skipped",
+    "skips": [
+      {
+        "case": "media-playback",
+        "why": "WebKit's media loader does not route through a service worker"
+      },
+      {
+        "case": "post-redirect-307",
+        "why": "WebKit drops the body of a POST it re-sends after a worker-answered redirect"
+      }
+    ]
+  }
+}

@@ -41,6 +41,7 @@
       "latency": {
         "figure": "median 1.9 ms",
         "range": "0.9–14.8 ms",
+        "state": "unloaded (one session)",
         "trials": 75,
         "host": "DESKTOP-OKF8SI2",
         "path": "loopback",

@@ -17,6 +17,7 @@ import { decoderFor, bodyType, readBody, concatAll } from "./body.js";
 import { createJar } from "./jar.js";
 import { plainChannel, secureChannel } from "./channel.js";
 import { PREFIX, mapUrl, mapRefresh, mapBody, targetOf } from "./rewrite.js";
+import { REQUEST_CAP, HOP_BY_HOP, isCarryable, notCarried, tooLarge, readRequest, requestHead } from "./request.js";
 
 const BUILD = "0.1.0";
 // build.mjs replaces __RELAY_URL__ from RELAY_URL; empty means this Worker's
@@ -33,17 +34,6 @@ const configReady = loadConfig();
 let session = null;
 let sessionRelay = null;
 let sequence = 0;
-
-const HOP_BY_HOP = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-]);
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -193,12 +183,7 @@ async function proxy(request, url) {
   if (target.protocol !== "http:" && target.protocol !== "https:") {
     return failure("address", `${target.protocol} is not a scheme this proxy carries.`, target);
   }
-  if (request.method !== "GET") {
-    return new Response("demo-proxy: this build carries GET only\n", {
-      status: 405,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
+  if (!isCarryable(request.method)) return notCarried(request.method);
 
   const secure = target.protocol === "https:";
   const port = Number(target.port || (secure ? 443 : 80));
@@ -225,6 +210,17 @@ async function proxy(request, url) {
     status: null,
     error: null,
   });
+
+  // A body is held whole and bounded before a stream is opened, so an origin
+  // never sees a request whose length the worker cannot honour. Read a clone,
+  // not the request itself: a browser that re-issues a POST to follow a 307
+  // re-sends the request it handed the worker, and WebKit will not re-send a
+  // body whose stream this code has already read.
+  const carried =
+    request.method === "GET" || request.method === "HEAD"
+      ? { bytes: null, tooLarge: false }
+      : await readRequest(request.clone());
+  if (carried.tooLarge) return tooLarge(REQUEST_CAP);
 
   try {
     const ready = getSession();
@@ -258,11 +254,27 @@ async function proxy(request, url) {
   };
 
   try {
-    await counted.write(encoder.encode(requestHead(request, target)));
+    const body = carried.bytes ?? new Uint8Array(0);
+    const head = requestHead(request, target, {
+      cookie: jar.headerFor(target.hostname, target.pathname),
+      length: body.length,
+      userAgent: `wayfarer-demo-proxy/${BUILD}`,
+    });
+    await counted.write(encoder.encode(head));
+    if (body.length > 0) await counted.write(body);
     const { status, statusText, headers, framing, cookies, first } = await readHead(counted, target);
     jar.store(target.hostname, cookies);
     const connectMs = Math.round(performance.now() - started);
     const firstByteMs = Math.round(performance.now() - started);
+
+    // A HEAD response is the head it just read and nothing else: closing here
+    // is what keeps the origin from holding a stream open for a body no page
+    // asked for.
+    if (request.method === "HEAD") {
+      counted.close();
+      report({ ...entry(), status, connectMs, firstByteMs }, true);
+      return new Response(null, { status, statusText, headers });
+    }
 
     if (status === 204 || status === 304) {
       counted.close();
@@ -329,38 +341,6 @@ async function proxy(request, url) {
     report({ ...entry(), error: reason }, true);
     return failure(failurePhase, reason, target, secure, config.relay);
   }
-}
-
-// The page's headers belong to the page's request. This rebuilds only the ones
-// the worker is responsible for, and drops a few it cannot honour:
-//   host, connection and the rest of hop-by-hop: rebuilt below or meaningless
-//   user-agent: the corpus tells traffic this worker carried from traffic that
-//     escaped to the origin by this exact value, so it stays ours
-//   cookie: the jar supplies the target origin's; the shell's are never forwarded
-//   accept-encoding: there is no decompressor here, so ask for identity
-const NOT_FORWARDED = new Set([
-  ...HOP_BY_HOP,
-  "host",
-  "user-agent",
-  "cookie",
-  "accept-encoding",
-  "content-length",
-]);
-
-function requestHead(request, target) {
-  const lines = [
-    `GET ${target.pathname}${target.search} HTTP/1.1`,
-    `Host: ${target.host}`,
-    `User-Agent: wayfarer-demo-proxy/${BUILD}`,
-    `Connection: close`,
-  ];
-  const cookie = jar.headerFor(target.hostname, target.pathname);
-  if (cookie) lines.push(`Cookie: ${cookie}`);
-  for (const [name, value] of request.headers) {
-    if (NOT_FORWARDED.has(name.toLowerCase())) continue;
-    lines.push(`${name}: ${value}`);
-  }
-  return lines.join("\r\n") + "\r\n\r\n";
 }
 
 function findHeadEnd(buf) {

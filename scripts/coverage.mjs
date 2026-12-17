@@ -27,6 +27,8 @@ const corpus = readJSON("data/corpus.json");
 const rewriter = readJSON("data/rewriter.json");
 const failures = readJSON("data/failures.json");
 const demos = readJSON("data/demos.json");
+const request = readJSON("data/request.json");
+const relay = readJSON("data/relay.json");
 
 const esc = (value) =>
   String(value)
@@ -245,19 +247,43 @@ const limitsSection = `
           <div>
             <dt class="label">Method</dt>
             ${claim({
-              id: "get-only",
+              id: "methods-carried",
               tag: "dd",
-              text: "GET only. Any other method gets a 405 with a sentence, not a rewritten request.",
-              source: file("client/sw.js", "this build carries GET only"),
+              text:
+                `${request.methods.join(", ")} are carried. Any other method gets a 405 with a sentence ` +
+                "naming the method, not a rewritten request.",
+              source: external({
+                repo: request.provenance.repo,
+                commit: request.provenance.commit,
+                file: request.provenance.files.methods,
+                quote: request.methodQuote,
+              }),
             })}
           </div>
           <div>
-            <dt class="label">Body cap</dt>
+            <dt class="label">Request body</dt>
+            ${claim({
+              id: "request-body-cap",
+              tag: "dd",
+              text:
+                "A request body is read whole and bounded at 1 MiB before a stream opens. Past that bound the " +
+                "page gets 413 wayfarer: request body over 1048576 bytes, and the origin is never asked to " +
+                "accept half a request.",
+              source: external({
+                repo: request.provenance.repo,
+                commit: request.provenance.commit,
+                file: request.provenance.files.cap,
+                quote: request.capRefusalQuote,
+              }),
+            })}
+          </div>
+          <div>
+            <dt class="label">Response body cap</dt>
             ${claim({
               id: "body-cap",
               tag: "dd",
               text:
-                "A rewritable body is buffered whole up to 2 MiB; past that cap HTML and CSS stream unrewritten, " +
+                "A rewritable response body is buffered whole up to 2 MiB; past that cap HTML and CSS stream unrewritten, " +
                 "so a page larger than 2 MiB loads with its URLs unmapped.",
               source: file("client/body.js", "const BODY_CAP = 2 * 1024 * 1024;"),
             })}
@@ -294,6 +320,37 @@ const limitsSection = `
             })}
           </div>
         </dl>
+        ${claim({
+          id: "request-corpus",
+          text:
+            `The corpus run behind these facts: ${request.run.cases} cases and ${request.run.checks} checks in ` +
+            `${request.run.seconds} s on ${request.run.engine}, ${request.run.date}, ${request.run.host}, ` +
+            `Node ${request.run.node}. ${request.run.skipped} are skipped on WebKit, each with the engine's ` +
+            `reason printed: media-playback, because WebKit's media loader does not route through a service ` +
+            `worker; post-redirect-307, because WebKit drops the body of a POST it re-sends after a ` +
+            `worker-answered redirect.`,
+          source: external({
+            repo: request.provenance.repo,
+            commit: request.provenance.commit,
+            file: request.provenance.files.run,
+            quote: request.run.quote,
+          }),
+        })}
+        ${claim({
+          id: "shell-request-path",
+          text:
+            "This shell carries that path in client/request.js and client/sw.js, adapted from " +
+            `${request.provenance.repo}@${request.provenance.commit.slice(0, 7)}; the request path and the ` +
+            "shell's diagnostics share the same stream.",
+          source: file("client/request.js", "export const REQUEST_CAP = 1024 * 1024;"),
+        })}
+        ${claim({
+          id: "shell-request-gate",
+          text:
+            "The browser gate drives a POST through this shell and holds the body the origin echoes, a HEAD " +
+            "with no body, and a body past 1 MiB refused with the 413 sentence.",
+          source: run("test/gate.mjs", "a POST through the shell lands with its body intact", "2026-12-17"),
+        })}
       </section>`;
 
 // ---- refusals ---------------------------------------------------------------
@@ -401,9 +458,20 @@ const platformSection = `
           id: "platform-meaning",
           text:
             "What that means: this endpoint is for one small app and one reader at a time, not a public relay. " +
-            "Those two numbers are the platform's, not the protocol's, which is why a relay of your own is the " +
+            "That framing holds; the capacity paragraph below marks what is provisional. Those two numbers " +
+            "are the platform's, not the protocol's, which is why a relay of your own is the " +
             "recommended production shape.",
           source: file("README.md", "relay for many users — that is Path B"),
+        })}
+        ${claim({
+          id: "capacity-provisional",
+          html:
+            "Capacity is provisional: the relay serves under load, but a WebTransport session admitted while " +
+            "it is saturated can wedge until " +
+            '<a href="' + esc(relay.url) + '" rel="noreferrer noopener">' + esc(relay.issue) + "</a> is fixed. " +
+            "9 of 9 probes never completed after the load ended and the relay went idle. One small app and " +
+            "one reader at a time is the honest framing, and no figure here promises a crowd.",
+          source: run("data/relay.json", relay.quote, relay.checked),
         })}
         ${claim({
           id: "platform-relay-url",
@@ -424,7 +492,8 @@ function demoBlock(demo) {
         cls: "demo-latency",
         text:
           `Recorded latency: ${demo.latency.figure} input-to-visible, range ${demo.latency.range}, ` +
-          `${demo.latency.trials} trials, host ${demo.latency.host}, ${demo.latency.path} only.`,
+          `${demo.latency.trials} trials, host ${demo.latency.host}, ${demo.latency.path} only, ` +
+          `${demo.latency.state}.`,
         source: external(demo.latency.source),
         attrs: `data-latency="${esc(demo.latency.host)}"`,
       })
