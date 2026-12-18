@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Wayfarer is a browser shell where the network is the project's own: a page loads through a relay written from scratch, and so does a raw TCP stream. Pinned origins, counted results, no promises."
+    />
+    <title>Wayfarer — a tab that can reach more than the web</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b6cf6'/%3E%3Cpath d='M6 21.5 16 7l10 14.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f8fb;
+        --surface: #ffffff;
+        --surface-2: #eef1f6;
+        --ink: #0f1522;
+        --muted: #4d5668;
+        --faint: #7a8496;
+        --line: #dde2ea;
+        --accent: #2d5be3;
+        --accent-soft: #e6ecfe;
+        --ok: #157347;
+        --warn: #9a3412;
+        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+        --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1117;
+          --surface: #151a23;
+          --surface-2: #1b2130;
+          --ink: #e7ecf5;
+          --muted: #a8b2c2;
+          --line: #262e3d;
+          --accent: #8aa7ff;
+          --accent-soft: #1e2a4a;
+          --ok: #6ee7a8;
+          --warn: #ffb59a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.6 var(--font);
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 54rem;
+        margin: 0 auto;
+        padding: 3rem 1.25rem 4rem;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 2px;
+      }
+      h1 {
+        font-size: clamp(1.9rem, 4.4vw, 2.9rem);
+        line-height: 1.12;
+        letter-spacing: -0.02em;
+        margin: 0 0 1rem;
+      }
+      h2 {
+        font-size: 1.15rem;
+        letter-spacing: -0.01em;
+        margin: 0 0 0.6rem;
+      }
+      p {
+        margin: 0 0 1rem;
+      }
+      .lede {
+        font-size: 1.12rem;
+        color: var(--muted);
+        max-width: 42rem;
+      }
+      .kicker {
+        font: 0.78rem/1 var(--mono);
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 1.4rem;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.7rem;
+        margin: 1.8rem 0 0;
+      }
+      .actions a {
+        display: inline-block;
+        padding: 0.7rem 1.1rem;
+        border-radius: 10px;
+        text-decoration: none;
+        font-weight: 600;
+        border: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .actions a.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        .actions a.primary {
+          color: #0b1020;
+        }
+      }
+      .proofs {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+        gap: 1rem;
+        margin: 3rem 0 0;
+      }
+      .proof {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 1.1rem 1.2rem;
+      }
+      .proof .number {
+        font: 700 1.55rem/1.15 var(--mono);
+        letter-spacing: -0.02em;
+        display: block;
+        margin-bottom: 0.45rem;
+      }
+      .proof .what {
+        color: var(--muted);
+        font-size: 0.95rem;
+        margin: 0;
+      }
+      .proof code,
+      .fine code {
+        font: 0.86em var(--mono);
+      }
+      section {
+        margin-top: 3rem;
+      }
+      .limits {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: grid;
+        gap: 0.85rem;
+      }
+      .limits li {
+        background: var(--surface-2);
+        border-radius: 10px;
+        padding: 0.85rem 1rem;
+        color: var(--ink);
+        font-size: 0.96rem;
+      }
+      .limits b {
+        color: var(--warn);
+      }
+      footer {
+        margin-top: 3.5rem;
+        padding-top: 1.2rem;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .term {
+        font: 0.84rem/1.55 var(--mono);
+        background: var(--surface-2);
+        border-radius: 10px;
+        padding: 0.85rem 1rem;
+        overflow: auto;
+        white-space: pre;
+        color: var(--ink);
+      }
+      .term .dim {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="kicker">Wayfarer · a web proxy built from scratch</p>
+      <h1>Open a page. Or an SSH server. In one tab.</h1>
+      <p class="lede">
+        Wayfarer is a browser shell where the network underneath is the project's own: a transport
+        written beside its protocol, a relay that carries bytes and parses nothing, TLS and HTTP in the
+        tab. The consequence you can feel is that a page is not the only thing it can reach. A raw TCP
+        stream works too — which is why the demo below ends up talking to an SSH server.
+      </p>
+
+      <div class="actions">
+        <a class="primary" href="https://demo.vaultless.dev/">Open the demo</a>
+        <a href="https://demo.vaultless.dev/tcp.html">Try raw TCP</a>
+        <a href="https://github.com/getwtp/docs/blob/main/src/start.md">Read the guide</a>
+      </div>
+
+      <div class="proofs">
+        <div class="proof">
+          <span class="number">20 of 20</span>
+          <p class="what">
+            iterations of a fresh-browser sweep loaded all seven advertised origins — <strong>140 of 140
+            visits</strong>, <strong>0 blocks</strong>. A block is the failure this demo exists to
+            disprove: a shell that stops answering. Counted 2026-12-18 against the live deployment.
+          </p>
+        </div>
+        <div class="proof">
+          <span class="number">SSH · :443</span>
+          <p class="what">
+            Through the relay, a tab reads the SSH server's version string and its 824-byte KEXINIT
+            (<code>mlkem768x25519-sha256,…</code>). No browser has an SSH client and no page can open a
+            socket; this one does, because the transport carries TCP rather than web traffic.
+          </p>
+        </div>
+        <div class="proof">
+          <span class="number">12 unforgeable</span>
+          <p class="what">
+            properties of <code>location</code> tell a site it is being proxied, and no page can patch
+            them. Stated up front because a page that loads through a relay should not pretend
+            otherwise — the fingerprinting limit is measured, not hidden.
+          </p>
+        </div>
+      </div>
+
+      <section>
+        <h2>What it is, precisely</h2>
+        <p>
+          One negotiated protocol, <strong>WTP</strong>, carries TCP streams between the tab and a
+          relay. The client is a Rust core compiled to WebAssembly behind a plain socket ABI, so the
+          same engine is used by the browser page, by a C program compiled to wasm, and by a Rust
+          command-line client. The relay side has a readable Node reference and a Rust server,
+          <a href="https://github.com/getwtp/posthouse">posthouse</a>. Two independent implementations
+          pass the same golden vectors, which is the only reason to trust "protocol first" as a claim
+          rather than a slogan.
+        </p>
+        <pre class="term" aria-label="A CONNECT and its answer"><span class="dim">→ wss://relay… «wayfarer-transport» · HELLO v1 · max streams 256</span>
+→ CONNECT stream=1 ssh.github.com:443
+← DATA     18 B  SSH-2.0-464115d6
+← DATA    824 B  00 00 03 34 0b 14 9f da … mlkem768x25519-sha256,sntrup761x25519-sha512,…
+<span class="dim">← the same bytes arrive through POSTHOUSE, a Rust relay on a server</span></pre>
+      </section>
+
+      <section>
+        <h2>What it does not do</h2>
+        <ul class="limits">
+          <li>
+            <b>A site that fingerprints can tell.</b> Twelve <code>location</code> properties are
+            unforgeable; of 33 readable origin surfaces, 14 still leak after the sandbox and twelve of
+            those are <code>location</code>. An origin-bound site is refused by policy rather than
+            served broken.
+          </li>
+          <li>
+            <b>The relay dials what it is told to.</b> This one allows ports 443 and 80 and refuses
+            anything else before it resolves a name — <code>irc.libera.chat:6667</code> answers
+            <code>BLOCKED_BY_POLICY</code>, and the demo shows that sentence instead of a spinner.
+          </li>
+          <li>
+            <b>The origins are pinned, on purpose.</b> The demo advertises seven origins it verified
+            and refuses the rest with a name. It is not "unblock anything". A Cloudflare Worker relay
+            also cannot reach a Cloudflare-fronted destination at all, which is why this one runs on a
+            server.
+          </li>
+          <li>
+            <b>A page in this shell cannot survive a dropped connection</b> yet: resumption works at
+            the wire, but the browser host has no attach call in the C ABI to use it.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Where to read more</h2>
+        <p class="fine">
+          New to all of this, start with
+          <a href="https://github.com/getwtp/docs/blob/main/src/start.md">If you have never heard of WTP</a>:
+          what it is in one paragraph, what it can and cannot do with a number beside each limit, and
+          the two commands that start a relay and load a page. The measured history is on the
+          <a href="https://github.com/getwtp/docs/blob/main/src/status.md">status page</a>; the wire
+          format is <a href="https://github.com/getwtp/wayfarer/blob/main/docs/protocol/draft-02.md">draft 02</a>.
+        </p>
+      </section>
+
+      <footer>
+        Every figure on this page comes from a run named in the guide: the 20/20 series is
+        <code>node test/series.mjs</code> in getwtp/demo-proxy on 2026-12-18; the SSH bytes were read
+        through posthouse the same day; the leak counts are the origin-leak harness in
+        getwtp/wayfarer. Code is AGPL-3.0-only; the protocol and its vectors are CC BY 4.0.
+      </footer>
+    </main>
+  </body>
+</html>

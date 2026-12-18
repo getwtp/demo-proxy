@@ -43,6 +43,7 @@ function freePort() {
 }
 
 let server = null;
+const rawServers = [];
 let devPort = 0;
 let fixtures = null;
 let base = process.env.BASE ?? "";
@@ -247,6 +248,20 @@ async function main() {
 
   fixtures = await startFixtures();
   console.log(`fixtures started @${((Date.now() - started) / 1000).toFixed(1)}s`);
+
+  // A plain TCP listener for the raw console: it speaks first and echoes what it
+  // is sent, so a byte the page displays cannot have come from an HTTP client
+  // this gate supplied — there is no HTTP client in this path.
+  const raw = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.write("RAW-TCP-READY\r\n");
+    socket.on("data", (chunk) => socket.write(chunk));
+  });
+  await new Promise((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  const rawPort = raw.address().port;
+  rawServers.push(raw);
+  fixtures.ports = [...fixtures.ports, rawPort];
+
   if (!base) await startServer(fixtures.ports, Number(process.env.GATE_PORT) || (await freePort()));
   console.log(`wrangler dev answered @${((Date.now() - started) / 1000).toFixed(1)}s`);
   console.log(`fixtures: ${fixtures.plain.origin} ${fixtures.tls.origin} refused:${fixtures.refusedPort}`);
@@ -521,6 +536,74 @@ async function main() {
     );
     await shot(page, "gate-05-tls");
 
+    // The raw-TCP console: the same transport with nothing parsed above it. The
+    // destination is a fixture this gate owns and it speaks first, so a greeting
+    // on the page proves a socket, not an HTTP response.
+    const consolePage = await openPage(browser, `${base}/tcp.html?target=127.0.0.1:${rawPort}`);
+    const destinations = await poll(
+      consolePage,
+      `document.querySelectorAll('#targets button').length`,
+      (n) => n > 0,
+      20_000,
+    ).catch(() => 0);
+    check("the TCP console lists its destinations", destinations >= 1, String(destinations));
+
+    await consolePage.evaluate(`document.getElementById('connect').click()`);
+    const opened = await poll(
+      consolePage,
+      `document.getElementById('state').dataset.state`,
+      (s) => s === "open" || s === "refused" || s === "failed",
+      30_000,
+    ).catch((error) => error.message);
+    check("the console opens a raw TCP stream over the relay", opened === "open", String(opened));
+
+    const greeting = await poll(
+      consolePage,
+      `document.getElementById('log').innerText`,
+      (t) => /RAW-TCP-READY/.test(t),
+      20_000,
+    ).catch(() => "");
+    check("bytes the destination sent first reach the page", /RAW-TCP-READY/.test(greeting), greeting.slice(-100));
+
+    await consolePage.evaluate(`(() => {
+      document.getElementById('send-input').value = 'ping-through-a-socket';
+      document.getElementById('send-form').requestSubmit();
+    })()`);
+    const answer = await poll(
+      consolePage,
+      `document.getElementById('log').innerText`,
+      (t) => (t.match(/ping-through-a-socket/g) ?? []).length >= 2,
+      20_000,
+    ).catch(() => "");
+    check(
+      "a line typed into the console is echoed by the destination",
+      (answer.match(/ping-through-a-socket/g) ?? []).length >= 2,
+      answer.slice(-100),
+    );
+    await shot(consolePage, "gate-07-tcp");
+
+    // A port this run's relay does not dial is a named state with the relay's
+    // own sentence: the console must not sit on a spinner, and must not blame
+    // the destination for the relay's policy.
+    const blockedPage = await openPage(browser, `${base}/tcp.html?target=127.0.0.1:9`);
+    await poll(blockedPage, `document.querySelectorAll('#targets button').length`, (n) => n > 0, 20_000);
+    await blockedPage.evaluate(`document.getElementById('connect').click()`);
+    const blocked = await poll(
+      blockedPage,
+      `({ state: document.getElementById('state').dataset.state, text: document.getElementById('log').innerText, label: document.getElementById('state').textContent })`,
+      (v) => v.state === "refused" || v.state === "failed",
+      20_000,
+    ).catch((error) => ({ state: "timeout", text: error.message, label: "" }));
+    check("a port outside the relay's policy is a refused state", blocked.state === "refused", String(blocked.state));
+    check(
+      "the refusal carries the relay's own reason",
+      /policy refused/i.test(blocked.text) && /port 9/.test(blocked.text),
+      blocked.text.split("\n").slice(-1)[0],
+    );
+    await shot(blockedPage, "gate-08-tcp-refused");
+    await consolePage.close();
+    await blockedPage.close();
+
     const errors = page.consoleLines.filter((line) => /\[exception\]|Uncaught/i.test(line));
     check("no uncaught exceptions in the shell", errors.length === 0, errors.slice(0, 2).join(" | "));
 
@@ -561,6 +644,7 @@ async function main() {
     await page?.close();
     await browser.close();
     stopServer();
+    for (const raw of rawServers) raw.close();
     await fixtures?.close();
   }
 
