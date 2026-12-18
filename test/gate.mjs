@@ -18,7 +18,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { launchBrowser, openPage, poll, sleep } from "./cdp.mjs";
 import { startFixtures } from "./fixtures.mjs";
@@ -116,6 +116,21 @@ ALLOW_PRIVATE_HOSTS = "1"
 }
 
 async function startServer(ports, port) {
+  // The gate drives this Worker's own /wtp, so the build it serves has to be the
+  // shape that defaults there. A bundle built for a deployment carries that
+  // deployment's relay, and the gate would then reach for a public relay with
+  // fixture ports — two different builds, one of which was never meant to be
+  // gated. See README, "Run it locally".
+  const stamp = await import(pathToFileURL(path.join(ROOT, "worker", "build-stamp.js")).href).then(
+    ({ BUILD }) => BUILD,
+    () => null,
+  );
+  if (!stamp) throw new Error("no worker/build-stamp.js: run `node build.mjs --own-relay` before the gate");
+  if (stamp.relay !== "") {
+    throw new Error(
+      `this build carries the relay ${stamp.relay}, but the gate needs the Worker's own /wtp: run \`node build.mjs --own-relay\``,
+    );
+  }
   devPort = port;
   base = `http://127.0.0.1:${port}`;
   const config = writeGateConfig(ports);

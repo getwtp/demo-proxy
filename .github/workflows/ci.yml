@@ -38,6 +38,8 @@ jobs:
         env:
           DRIFT_NETWORK: "1"
         run: node --test test/drift.test.mjs
+      - name: the deploy read-back passes on a match and fails on every disagreement
+        run: node --test test/provenance.test.mjs
       - name: build (verify the pinned wasm, bundle the worker and the shell)
         run: node build.mjs
       - name: the coverage page has a source for every sentence
@@ -71,7 +73,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node build.mjs
+      # `--own-relay`: this job drives the Worker's own relay on 127.0.0.1, so the
+      # bundle must default there. `node build.mjs` with no flag is the production
+      # shape, which carries the relay from wrangler.toml — the gate would reach
+      # for that public relay instead of the fixtures it serves itself.
+      - run: node build.mjs --own-relay
       # The browser is the runner image's own Google Chrome: installing
       # Playwright's chromium with its apt dependencies took ten minutes on this
       # runner, which is a poor trade for a gate that has to fit a timeout. The

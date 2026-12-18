@@ -26,6 +26,16 @@ binding = "ASSETS"
 enabled = true
 
 [vars]
+# The relay the shell and the service worker talk to by default. `build.mjs`
+# reads it from this file and bakes it into the bundle, so it is the
+# deployment's configuration in version control: a deploy from main carries this
+# relay with nobody setting a variable first. The Worker itself never reads it.
+# Empty would mean "this Worker's own /wtp", and the build refuses that for a
+# deployment — a deployment with no relay looks fine and serves a different
+# product. `--own-relay` is how the local dev server and the gate ask for the
+# fallback on purpose.
+RELAY_URL = "wss://relay.oliverbigbee.hackclub.app"
+
 # Ports the relay will dial. A browser needs 443 and 80; nothing else is
 # widened by default, because every open port is a thing a stranger can reach
 # through our address.

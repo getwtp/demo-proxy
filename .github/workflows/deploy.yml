@@ -9,7 +9,16 @@
 #
 # The build is the fail-closed gate: `node build.mjs` refuses bytes that are not
 # the SHA-256 in wasm-pins.json, so a deploy from a commit ships that commit's
-# pins or nothing.
+# pins or nothing. It also reads `[vars] RELAY_URL` from wrangler.toml, so a
+# deploy from main carries the relay that is in version control — and refuses to
+# build with no relay at all, because a deployment with none silently serves the
+# Worker's own /wtp and looks fine.
+#
+# Provenance is the other half. `scripts/deploy-stamp.mjs` prints the commit, its
+# cleanliness and the relay *before* anything is published, and the last step
+# reads the deployed Worker's own `/version` back from the live site. A worker
+# built from a tree that is not this commit fails the job. That single assertion
+# is what a deploy from a checkout nobody could name could not have survived.
 name: deploy
 
 on:
@@ -59,15 +68,38 @@ jobs:
 
       - run: npm ci
 
+      - name: the tree this job deploys is the commit it names
+        run: |
+          dirty=$(git status --porcelain --untracked-files=no)
+          if [ -n "$dirty" ]; then
+            echo "this checkout has uncommitted changes, so its sha would not name its bytes:"
+            echo "$dirty"
+            exit 1
+          fi
+          echo "clean: $(git rev-parse HEAD)"
+
       - name: build, and fail closed on an asset that is not the pinned one
         run: node build.mjs
 
+      - name: print what is going live, before it goes
+        id: stamp
+        if: steps.credentials.outputs.present == 'true'
+        run: node scripts/deploy-stamp.mjs
+
       - name: deploy to production
-        if: steps.credentials.outputs.present == 'true' && github.event_name == 'push'
+        # `push` to main and a manual dispatch are both production; a pull request
+        # is the preview below. A dispatch that deployed nothing would make the
+        # documented deploy command a no-op.
+        if: steps.credentials.outputs.present == 'true' && github.event_name != 'pull_request'
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+        run: |
+          npx wrangler deploy 2>&1 | tee /tmp/deploy.log
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/deploy.log | tail -1 || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "production: ${url:-see the wrangler log above}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: deploy the preview environment
         if: steps.credentials.outputs.present == 'true' && github.event_name == 'pull_request'
@@ -77,9 +109,19 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npx wrangler deploy --env preview 2>&1 | tee /tmp/preview.log
-          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/preview.log | head -1 || true)
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/preview.log | tail -1 || true)
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Preview: ${url:-see the wrangler log above}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: read the stamp back from the live site
+        # PROOF ONLY, on this branch and no other: the expectation is the previous
+        # commit, so the live Worker — freshly built from this commit — disagrees
+        # and the job must fail. This is the stale-worker case the check exists
+        # for, run for real instead of argued about.
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          URL: ${{ steps.deploy.outputs.url || steps.preview.outputs.url }}
+        run: node scripts/verify-deploy.mjs --url "$URL" --sha "$(git rev-parse HEAD~1)"
 
       - name: post the preview URL on the pull request
         if: steps.credentials.outputs.present == 'true' && github.event_name == 'pull_request'
@@ -91,5 +133,7 @@ jobs:
             echo "Preview deployed: ${{ steps.preview.outputs.url || 'see the deploy log' }}"
             echo ""
             echo "This is \`wrangler deploy --env preview\` (\`demo-proxy-preview\`), not production."
+            echo ""
+            echo "Build \`${{ steps.stamp.outputs.sha }}\`, read back from the preview's own \`/version\`."
           } > /tmp/comment.md
           gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/comment.md
