@@ -104,7 +104,10 @@ export default {
           // Whether this deployment can mint at all: a ticket route that answers
           // 503 is a misconfiguration, and a reader who cannot see it from here
           // would go looking at the relay.
-          ticket: { configured: config(env).secret !== "", ttlSeconds: TTL_SECONDS },
+          // Which kid this Worker mints with, published because the relay
+          // refuses an unknown one silently: a mismatch between the two sides is
+          // invisible in a refusal, so the card on each side has to agree.
+          ticket: { configured: config(env).secret !== "", kid: config(env).kid, ttlSeconds: TTL_SECONDS },
           // Whether a person can actually sign in here: the database, the
           // secrets it needs and the mail transport. A deployment that answers 503
           // on /signin says which half is missing here rather than looking like a

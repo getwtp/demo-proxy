@@ -28,7 +28,7 @@ import { accountForEmail, markVerified, recordTerms, suspend } from "../worker/a
 import { database } from "../worker/db.js";
 import { base64url } from "../worker/digest.js";
 import * as session from "../worker/session.js";
-import { MINT_LIMIT, TTL_SECONDS, mint, ticket } from "../worker/ticket.js";
+import { MINT_LIMIT, TTL_SECONDS, config, mint, ticket } from "../worker/ticket.js";
 import { d1 } from "./helpers/d1.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -231,6 +231,16 @@ test("only a POST mints", async () => {
     assert.equal(response.status, 405, method);
     assert.equal(response.headers.get("allow"), "POST");
   }
+});
+
+test("the kid is a configured name, and /api/info publishes the one this Worker mints with", () => {
+  // A kid mismatch is silent by design — the relay answers an unknown kid exactly
+  // as it answers a bad signature — so the only defence is that both sides publish
+  // which one they use. This is the Worker's side of that.
+  assert.equal(config({ TICKET_KID: "k7" }).kid, "k7");
+  assert.equal(config({}).kid, "k1", "the default, for a deployment that sets nothing");
+  const source = readFileSync(path.join(ROOT, "worker", "index.js"), "utf8");
+  assert.match(source, /ticket: \{ configured: config\(env\)\.secret !== "", kid: config\(env\)\.kid,/);
 });
 
 test("the Worker routes /ticket to this handler", () => {

@@ -140,6 +140,9 @@ IP_HASH_KEY = "${IP_HASH_KEY}"
     check("the deployment reports accounts configured and mail not configured",
       info.accounts.configured === true && info.accounts.mail === false,
       JSON.stringify(info.accounts));
+    // The kid the relay must know: a mismatch is refused exactly like a bad
+    // signature, so the card on each side is the only place it can be seen.
+    check("the deployment publishes the ticket kid it mints with", info.ticket.kid === "k1", JSON.stringify(info.ticket));
 
     // A request for a link cannot be honoured without a mail transport, and says
     // which half is missing instead of pretending to send.
