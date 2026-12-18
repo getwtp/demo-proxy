@@ -116,12 +116,21 @@ npm run dev            # builds public/ (verifying the pinned wasm), then wrangl
 `wrangler dev` runs the Worker, its `connect()` and the static assets on your machine, so the whole
 path — shell, service worker, relay, TLS, origin — is exercised without an account.
 
+`npm run dev` builds with `--own-relay`, which is the one way to say "this shell defaults to this
+Worker's own `/wtp`". A bare `node build.mjs` is the *deployment* shape and carries the relay from
+`wrangler.toml`; the browser gate refuses a build that carries one, rather than dialing a public relay
+with fixture ports and failing somewhere confusing.
+
 To point the shell at a **relay of your own** instead of this Worker's `/wtp`, either save it in
 Settings → Relay (per browser), or bake it into the build:
 
 ```sh
-RELAY_URL=wss://relay.example.com/wtp npm run build
+RELAY_URL=wss://relay.example.com/wtp node build.mjs
 ```
+
+The environment setting overrides `[vars] RELAY_URL` in `wrangler.toml` for that one build, and
+whatever it resolves to is baked into the bundle and recorded in the build's stamp. It is never read
+by the Worker at request time.
 
 ```sh
 # a reference relay (getwtp/wayfarer) on 8081, for developing against a local relay
@@ -205,55 +214,98 @@ long-lived WebSocket.
 
 It is **not yet known to fit**, and the free plan's 10 ms CPU per invocation is the reason to check
 rather than assume. Run the procedure in "Measured, and not measured" above; if the p95 does not pass,
-Path B is the answer. **Status: not measured — blocked on the Cloudflare account token, here is the
-run.**
+Path B is the answer. **Status: not measured** — the deployment is live on Path B, so the Worker is not
+carrying the relay and this number has not been taken. The procedure is written down so it is one run.
 
 ## Deploy
 
-Production is not deployed. It waits on the decisions in "What Oliver has to answer" below.
-
-Once those are answered and the credentials exist, the deploy is one command:
+`https://demo.vaultless.dev` is live on **Path B**: this Worker serves the shell and its assets, and the
+relay is the `posthouse` on the Nest box at `wss://relay.oliverbigbee.hackclub.app`. The operator runs
+one command:
 
 ```sh
 gh workflow run deploy.yml --repo getwtp/demo-proxy --ref main
 ```
 
-That runs `.github/workflows/deploy.yml` on `main`: `npm ci`, `node build.mjs` (which verifies the
-pinned wasm and fails closed), then `npx wrangler deploy`. The same file deploys
-`wrangler deploy --env preview` on a pull request and posts the preview URL on the PR.
+With the account token in their own shell, the equivalent is
+`CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy` from a clean checkout of `main`.
+Both run `node build.mjs` first, and that build is where the deployment's identity is decided.
 
-What the deploy workflow guarantees:
+### The relay is in version control
+
+`wrangler.toml`, `[vars] RELAY_URL`, is the single setting. `build.mjs` reads it and bakes it into
+`sw.js` and `app.js`, so **a deploy from `main` carries the relay without anyone setting a shell
+variable** — which is exactly the failure this file now has a guard against, because a deploy that
+omitted it shipped the Worker's own `/wtp` while looking correct. `RELAY_URL=... node build.mjs`
+overrides it for one build; `--own-relay` asks for the Worker's own `/wtp` on purpose (local dev, the
+browser gate).
+
+**A build with no relay is refused**, and so is a deployment whose `/version` reports one. An empty
+relay does not fail: it silently serves the Worker's own `/wtp`, a different product at the same
+address.
+
+### Every deployment names its commit
+
+`build.mjs` writes the commit, whether the tree was clean and the relay it baked into
+`worker/build-stamp.js`, which the Worker answers on `/version` and `/api/info`:
+
+```sh
+curl -sS https://demo.vaultless.dev/version
+# {"sha":"e3ebe69...","dirty":false,"builtAt":"...","relay":"wss://relay.oliverbigbee.hackclub.app"}
+```
+
+The deploy job prints that record before publishing (`scripts/deploy-stamp.mjs`, which refuses a dirty
+tree or an empty relay), then reads it back from the live site and fails the job when it disagrees
+(`scripts/verify-deploy.mjs`, which also requires the served `/sw.js` to carry the same sha — a Worker
+answering the right stamp beside an asset layer from another build is still not the build that was
+tested). That single assertion is what a live Worker built from a tree nobody could name cannot
+survive.
+
+The check is not decoration, so it is tested failing as well as passing, with no Cloudflare account
+involved:
+
+```sh
+node --test test/provenance.test.mjs                  # a match passes; a stale sha, a different relay,
+                                                     # a dirty build, a foreign /sw.js, a 404 and a build
+                                                     # with no relay each fail
+node scripts/verify-deploy.mjs --url https://demo.vaultless.dev --sha 0000000000000000000000000000000000000000
+# verify-deploy: ... is not the build this job made, after 6 attempt(s).
+```
+
+### What the workflow guarantees
 
 - **Fail closed on the bytes.** `build.mjs` refuses an asset whose SHA-256 or version is not the one in
   `wasm-pins.json`, so a deploy from a commit is the same bytes every time and a replaced upstream
   release is a deliberate commit changing the pin.
+- **Fail closed on the relay.** No relay in `wrangler.toml` and none in the environment is a failed
+  build, not a fallback.
+- **Fail closed on provenance.** A checkout with uncommitted changes fails before the upload
+  ("the tree this job deploys is the commit it names"), and a deployment whose `/version` or `/sw.js`
+  disagrees with the build fails after it.
 - **Never deploy without credentials.** If `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are
   absent, the job builds, verifies, writes "deploy skipped: no credentials" into the run summary and
   ends green. It never falls back to `wrangler login`, a local profile, or an unauthenticated guess.
-- **Nothing else.** No secret is stored in this repository, and nothing here runs `wrangler login`.
+- **A pull request gets the preview, not production.** `wrangler deploy --env preview` publishes
+  `demo-proxy-preview`, the job reads the stamp back from that URL, and the URL is posted on the PR.
 
 The manual equivalent, for a person with the token in their shell:
 
 ```sh
 npm install
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
+node scripts/verify-deploy.mjs --url https://demo.vaultless.dev
 ```
 
-Then check it: `curl https://<name>.<subdomain>.workers.dev/healthz` → `ok`, then `/api/info` for the
-relay's policy, then open the root URL and load `example.com`.
+The second line is not optional politically: it is the only step that proves the bytes on the live site
+are the bytes you just built.
 
-### What Oliver has to answer
+### Still open
 
-1. **The Cloudflare account and the token.** A Workers-enabled account, `CLOUDFLARE_API_TOKEN`
-   (*Workers Scripts: Edit*) and `CLOUDFLARE_ACCOUNT_ID` set as repository secrets. Nothing can deploy
-   without them, and this repository will not ask for them itself.
-2. **Which path — B or A.** B (a `posthouse` relay on his server) needs a hostname and a TLS-terminating
-   proxy; A (free Workers) needs the CPU measurement above to pass.
-3. **If A: pinned or open.** `ALLOWED_HOSTS` set to the curated origins, or empty with a WAF
-   rate-limiting rule on `/wtp`. A public demo should be pinned; the relay queues and refuses rather
-   than pretending otherwise either way.
-4. **If A: the Workers plan.** The claim in this file is only that the free plan's 10 ms CPU ceiling is
-   the number that decides it, and that it is unmeasured. Paid is not proposed here.
+1. **The free-plan CPU measurement** for Path A, above. It needs the drive, not a decision.
+2. **The repository secrets.** Nothing deploys from CI until `CLOUDFLARE_API_TOKEN` (*Workers Scripts:
+   Edit*) and `CLOUDFLARE_ACCOUNT_ID` exist as repository secrets; the workflow says so in the run
+   summary instead of failing. `gh secret set CLOUDFLARE_API_TOKEN --repo getwtp/demo-proxy` then
+   `... CLOUDFLARE_ACCOUNT_ID`.
 
 ## Worker limits
 
@@ -378,7 +430,8 @@ quote was checked there.
 
 | Path | What |
 |---|---|
-| `worker/index.js` | The Worker entry: `/wtp` (WebSocket), `/api/info`, `/healthz`, `/sw/` fallback, static assets. |
+| `worker/index.js` | The Worker entry: `/wtp` (WebSocket), `/version` and `/api/info` (who it is), `/healthz`, `/sw/` fallback, static assets. |
+| `worker/build-stamp.js` | Generated by `build.mjs` and not committed: the commit, its cleanliness and the relay baked into the bundle. What `/version` answers. |
 | `worker/relay.js` | The WTP server: dial, pump, flow control, the connection queue, the destination policy. |
 | `worker/wire.js` | WTP draft 01 framing, server side. Pure bytes; no sockets. |
 | `client/sw.js` | The service worker: `/sw/<url>`, TLS, rewriting, cookie jar, diagnostics, failure pages. |
@@ -388,7 +441,11 @@ quote was checked there.
 | `client/{index.html,app.js,style.css}` | The shell. |
 | `client/known-origins.json` | The verified origin list, and when it was last checked. |
 | `wasm-pins.json` | The three wasm assets, pinned by release tag and SHA-256. The build's fail-closed input. |
-| `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies `RELAY_URL`. |
+| `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies the relay, and stamps the commit it built. |
+| `scripts/deploy-config.mjs` | Where the relay comes from: `--own-relay`, `RELAY_URL`, then `wrangler.toml`. No answer is an error. |
+| `scripts/deploy-stamp.mjs` | Prints what a deploy is about to publish, and refuses a dirty tree or a build with no relay. |
+| `scripts/verify-deploy.mjs` | Reads a deployment's stamp back from `/version` and `/sw.js` and fails on any disagreement. |
+| `test/provenance.test.mjs` | Both directions of that check, against a server the test owns: a match passes, every disagreement fails. |
 | `test/fixtures.mjs` | The origins the browser gate serves itself, on 127.0.0.1: plain, TLS and refused. |
 | `test/gate.mjs` | The CI browser gate: the whole path against those fixtures. Deterministic. |
 | `test/mint-gate.mjs` | The mint gate and the bare-LF read, over this repository's own copy, with an origin that keeps the request head it was sent. |

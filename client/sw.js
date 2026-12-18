@@ -30,6 +30,10 @@ const BUILD = "0.1.0";
 // own (see README, "Production: two paths").
 const RELAY_URL = typeof __RELAY_URL__ === "string" ? __RELAY_URL__ : "";
 const DEFAULT_RELAY = RELAY_URL || `${self.location.protocol === "https:" ? "wss:" : "ws:"}//${self.location.host}/wtp`;
+// The commit this bundle came from, stamped by build.mjs; empty when the file is
+// run unbuilt (a unit test, say). The diagnostics the shell copies name it, and
+// the deploy job proves the served /sw.js carries it.
+const STAMP = typeof __BUILD_SHA__ === "string" ? __BUILD_SHA__ : "";
 
 // Breadcrumbs around the ABI, off unless this worker itself was registered with
 // `?crumbs=1`. The switch lives in the registration, which a page cannot write,
@@ -142,6 +146,7 @@ function statusMessage() {
   return {
     type: "status",
     build: BUILD,
+    sha: STAMP,
     relay: config.relay,
     defaultRelay: DEFAULT_RELAY,
     connected: Boolean(session?.connecting) && !session?.closed,

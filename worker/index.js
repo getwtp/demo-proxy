@@ -1,4 +1,5 @@
-// The Worker entry: static assets, one WebSocket route, one diagnostics route.
+// The Worker entry: static assets, one WebSocket route, and the routes that
+// answer who it is (`/version`, `/api/info`).
 //
 // `connect()` from `cloudflare:sockets` is the entire server-side network
 // stack. TLS is not terminated here — the browser's service worker runs the
@@ -6,6 +7,7 @@
 
 import { connect } from "cloudflare:sockets";
 
+import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
 import { LIMITS } from "./wire.js";
 
@@ -50,6 +52,16 @@ export default {
       return relay(request, env);
     }
 
+    // Which commit this Worker is. `build.mjs` stamps it from the tree it
+    // bundled, and the deploy job reads it back from the live site and fails when
+    // it names a different commit than the one it just built — a stale worker
+    // cannot answer this one.
+    if (url.pathname === "/version") {
+      return Response.json(BUILD, {
+        headers: { "access-control-allow-origin": "*", "cache-control": "no-store" },
+      });
+    }
+
     if (url.pathname === "/api/info") {
       const rules = policy(env);
       return Response.json(
@@ -57,6 +69,7 @@ export default {
           name: NAME,
           protocol: PROTOCOL,
           carriers: CARRIERS,
+          build: BUILD,
           limits: {
             maxStreams: rules.maxStreams,
             streamWindow: LIMITS.streamWindow,

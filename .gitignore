@@ -1,6 +1,9 @@
 node_modules/
 public/
 .wrangler/
+# Written by build.mjs on every build: the commit, the tree's cleanliness and the
+# relay that build baked in. Generated, so it is never committed.
+worker/build-stamp.js
 .dev.vars
 test/.out/
 .gate-wrangler.toml

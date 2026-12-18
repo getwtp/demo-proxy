@@ -7,7 +7,7 @@
   "description": "A browser shell and a Wayfarer Transport Protocol relay on one Cloudflare Worker.",
   "scripts": {
     "build": "node build.mjs",
-    "dev": "node build.mjs && wrangler dev",
+    "dev": "node build.mjs --own-relay && wrangler dev",
     "deploy": "node build.mjs && wrangler deploy",
     "test": "node --test test/wire.test.mjs test/drift.test.mjs test/token.test.mjs test/bind-gate.test.mjs && node test/gate.mjs",
     "test:wire": "node --test test/wire.test.mjs",
@@ -20,6 +20,7 @@
     "test:coverage:sources": "node test/coverage-sources.mjs",
     "test:coverage:render": "node test/coverage-render.mjs",
     "test:sweep": "node test/e2e.mjs",
+    "verify:deploy": "node scripts/verify-deploy.mjs",
     "test:series": "node test/series.mjs",
     "test:e2e": "node test/e2e.mjs",
     "clean:strays": "node test/gate.mjs --clean"
