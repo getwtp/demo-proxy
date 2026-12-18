@@ -36,6 +36,15 @@ enabled = true
 # fallback on purpose.
 RELAY_URL = "wss://relay.oliverbigbee.hackclub.app"
 
+# The account ticket `POST /ticket` mints (accounts-and-quotas.md §1): the kid it
+# names and the class it asks the relay for. The key itself is a secret, never a
+# var: `wrangler secret put TICKET_KEY`, with the same bytes as the relay's
+# `--ticket-key` file. Without it the route answers 503 and `/api/info` says
+# `ticket.configured: false` — a deployment that mints nothing says so.
+TICKET_KID = "k1"
+TICKET_CLASS = "free"
+TICKET_ACCOUNT = "test-account"
+
 # Ports the relay will dial. A browser needs 443 and 80; nothing else is
 # widened by default, because every open port is a thing a stranger can reach
 # through our address.

@@ -1,5 +1,6 @@
-// The Worker entry: static assets, one WebSocket route, and the routes that
-// answer who it is (`/version`, `/api/info`).
+// The Worker entry: static assets, one WebSocket route, the routes that answer
+// who it is (`/version`, `/api/info`), and the account ticket the relay verifies
+// (`/ticket`).
 //
 // `connect()` from `cloudflare:sockets` is the entire server-side network
 // stack. TLS is not terminated here — the browser's service worker runs the
@@ -9,6 +10,7 @@ import { connect } from "cloudflare:sockets";
 
 import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
+import { TTL_SECONDS, config, ticket } from "./ticket.js";
 import { LIMITS } from "./wire.js";
 
 const NAME = "demo-proxy";
@@ -52,6 +54,12 @@ export default {
       return relay(request, env);
     }
 
+    // The account ticket (accounts-and-quotas.md §1). The relay verifies it
+    // locally, so this is the only half that holds the key.
+    if (url.pathname === "/ticket") {
+      return ticket(request, env);
+    }
+
     // Which commit this Worker is. `build.mjs` stamps it from the tree it
     // bundled, and the deploy job reads it back from the live site and fails when
     // it names a different commit than the one it just built — a stale worker
@@ -76,6 +84,10 @@ export default {
             sessionWindow: LIMITS.sessionWindow,
             maxFrame: LIMITS.maxFrame,
           },
+          // Whether this deployment can mint at all: a ticket route that answers
+          // 503 is a misconfiguration, and a reader who cannot see it from here
+          // would go looking at the relay.
+          ticket: { configured: config(env).secret !== "", ttlSeconds: TTL_SECONDS },
           policy: {
             ports: rules.ports,
             hosts: rules.hosts,
