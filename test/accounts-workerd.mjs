@@ -31,6 +31,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SESSION_KEY = "a session key that is comfortably over 32 bytes";
 const IP_HASH_KEY = "an ip hash key, over sixteen bytes";
 const ADDRESS = "203.0.113.9";
+const ABUSE_EMAIL = "abuse@vaultless.dev";
 
 const failures = [];
 function check(name, condition, detail = "") {
@@ -99,6 +100,7 @@ TICKET_KID = "k1"
 TICKET_CLASS = "free"
 SESSION_KEY = "${SESSION_KEY}"
 IP_HASH_KEY = "${IP_HASH_KEY}"
+ABUSE_EMAIL = "${ABUSE_EMAIL}"
 `,
   );
 
@@ -143,6 +145,12 @@ IP_HASH_KEY = "${IP_HASH_KEY}"
     // The kid the relay must know: a mismatch is refused exactly like a bad
     // signature, so the card on each side is the only place it can be seen.
     check("the deployment publishes the ticket kid it mints with", info.ticket.kid === "k1", JSON.stringify(info.ticket));
+
+    // The abuse address travels from the config to the page a stranger reads:
+    // a var that never reaches the sign-in page is a var that is not deployed.
+    const form = await (await fetch(`${BASE}/signin`)).text();
+    check("the sign-in page names the configured abuse address",
+      form.includes(ABUSE_EMAIL), form.includes("report") ? "mentions reports but not the address" : "no report sentence");
 
     // A request for a link cannot be honoured without a mail transport, and says
     // which half is missing instead of pretending to send.
