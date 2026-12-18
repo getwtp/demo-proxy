@@ -2,7 +2,7 @@
   "why": "The worker's security code is not copied by hand. Every file listed under `shared` is byte-identical to getwtp/wayfarer at `upstream.commit`, and its digest is here so a local edit cannot pass unnoticed. `shells` names the files that must differ, what each difference is, and a probe that proves the difference still exists; anything not listed is not allowed to differ.",
   "upstream": {
     "repo": "getwtp/wayfarer",
-    "commit": "fd92ce968e3ac20280aa8225619af70b7f27e4b3"
+    "commit": "e3ebe6995e244d7b7cd55e8e60e00c873268c19f"
   },
   "shared": {
     "token.js": "618ad51c7b1ef6a83d645b8ea8ab175c37fb789757f38d66dc7d756b72f982bf",
