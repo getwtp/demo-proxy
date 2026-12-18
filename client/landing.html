@@ -193,6 +193,7 @@
       <div class="actions">
         <a class="primary" href="https://demo.vaultless.dev/">Open the demo</a>
         <a href="https://demo.vaultless.dev/tcp.html">Try raw TCP</a>
+        <a href="https://policy.oliverbigbee.hackclub.app/policy">Check the relay's policy card</a>
         <a href="https://github.com/getwtp/docs/blob/main/src/start.md">Read the guide</a>
       </div>
 
@@ -254,6 +255,10 @@
             <b>The relay dials what it is told to.</b> This one allows ports 443 and 80 and refuses
             anything else before it resolves a name — <code>irc.libera.chat:6667</code> answers
             <code>BLOCKED_BY_POLICY</code>, and the demo shows that sentence instead of a spinner.
+            Its policy is not a promise: the relay publishes
+            <a href="https://policy.oliverbigbee.hackclub.app/policy">its own card</a> — ports,
+            destination names, every cap, whether refused destinations are logged, and the abuse
+            address — generated from the configuration it runs.
           </li>
           <li>
             <b>Seven origins are advertised, and that list is what was verified.</b> The address bar

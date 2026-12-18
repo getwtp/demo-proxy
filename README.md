@@ -413,7 +413,7 @@ quote was checked there.
 
 - **`/landing.html`**, one self-contained file, inline CSS and no script: what the thing is, what it
   does for a reader, the counted result (20 of 20 iterations, 140 of 140 origin visits, 0 blocks) and
-  the limits with their numbers, linking the guide and the demo. It is served beside the shell rather
+  the limits with their numbers, linking the guide, the demo and the relay's policy card. It is served beside the shell rather
   than at `/`, because `/` is the product and `client/_headers` gives it its `COOP` header.
 - **`/tcp.html`**, the raw-TCP console: one WTP stream to one destination, and every byte on the page
   is either the destination's or the one you typed. Pick `ssh.github.com:443` and you read an SSH
