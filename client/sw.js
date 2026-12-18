@@ -31,6 +31,11 @@ const BUILD = "0.1.0";
 const RELAY_URL = typeof __RELAY_URL__ === "string" ? __RELAY_URL__ : "";
 const DEFAULT_RELAY = RELAY_URL || `${self.location.protocol === "https:" ? "wss:" : "ws:"}//${self.location.host}/wtp`;
 
+// Breadcrumbs around the ABI, off unless this worker itself was registered with
+// `?crumbs=1`. The switch lives in the registration, which a page cannot write,
+// so a proxied page can neither turn it on nor read whether it is on.
+const params = new URL(self.location.href).searchParams;
+
 const encoder = new TextEncoder();
 const jar = createJar();
 const tokens = createTokens();
@@ -154,7 +159,7 @@ function resetSession() {
 
 function getSession() {
   if (!session || sessionRelay !== config.relay) {
-    session = new RelaySession(config.relay);
+    session = new RelaySession(config.relay, { crumbs: params.get("crumbs") === "1" });
     sessionRelay = config.relay;
   }
   return session;
