@@ -51,6 +51,8 @@ what the deployment actually did.
 | `npm run test:wire` | the relay's codec, policy and queue — 14 tests, pure bytes | none | CI, every push and pull request |
 | `npm run test:gate` | the whole path in a real browser against **origins the gate serves itself on 127.0.0.1**: shell, service worker, `wtp.wasm`, `wtls.wasm`, `rewriter.wasm`, the Worker's 101 and relay | loopback only | CI, every push and pull request |
 | `npm run test:mint-gate` | who may mint a token, and what a bare LF in a header field does: a proxied page's `/sw`, `/swx`, `/sw.js` and shell-document clients, then the origin's own copy of the request head | loopback only | CI, every push and pull request |
+| `npm run test:accounts` | accounts, sign-in and the mint: one account per mailbox, a link that works once and revoking what came before, the terms record, the rate limits, and the four mint refusals with a positive control each — on a real SQLite, through the D1 request surface | none | CI, every push and pull request |
+| `node test/accounts-workerd.mjs` | the same routes and the same database **under workerd over HTTP**, against a local D1: redemption, the cookie, assent, the mint and a suspension, end to end | none | by hand, when the D1 path changes |
 | `npm run test:coverage:sources` | every sentence on the generated coverage page has a source, and the gate rejects a hand-added one | none | CI, every push and pull request |
 | `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
@@ -497,10 +499,20 @@ quote was checked there.
 | `test/fixtures.mjs` | The origins the browser gate serves itself, on 127.0.0.1: plain, TLS and refused. |
 | `test/gate.mjs` | The CI browser gate: the whole path against those fixtures. Deterministic. |
 | `test/mint-gate.mjs` | The mint gate and the bare-LF read, over this repository's own copy, with an origin that keeps the request head it was sent. |
+| `worker/accounts.js` | The account store: the SQL, the single-use claim, the rate windows. One account per mailbox. |
+| `worker/signin.js` | The four routes: request a link, confirm and spend it, accept the terms, sign out. |
+| `worker/session.js` | The `wf_account` cookie: signed, and nothing else — every route re-reads the row. |
+| `worker/mail.js` | The one mail transport: the platform's `send_email` binding, and a refusal when it is absent. |
+| `worker/terms.js`, `worker/pages.js` | The terms document with its version, and the pages that render what the deployment is configured with. |
+| `migrations/0001_accounts.sql` | The three tables. Applied with `wrangler d1 migrations apply`. |
+| `test/accounts.test.mjs` | The store on a real SQLite: single use, revocation on issue, expiry, retention, counters. |
+| `test/signin.test.mjs` | The routes: the mail, the confirm step, the cookie, assent, and every refusal by name. |
+| `test/accounts-workerd.mjs` | The D1 path for real, over HTTP, under workerd. Not in CI: it starts a server and kills it by pid. |
+| `test/helpers/d1.mjs` | D1's request surface over `node:sqlite`, so the adapter in `worker/db.js` is what every gate executes. |
 | `test/bind-gate.test.mjs` | The same decision at unit level, including the phase for a worker that was never told its shell. |
 | `test/e2e.mjs` | The pre-release sweep: the same path against the seven advertised origins. |
 | `test/cdp.mjs` | Headless Chrome over the DevTools protocol, no dependencies. |
-| `.github/workflows/ci.yml` | Two jobs: `relay-and-build`, and `browser-gate`. |
+| `.github/workflows/ci.yml` | Three jobs: `relay-and-build`, `accounts`, and `browser-gate`. |
 | `.github/workflows/deploy.yml` | Deploy on push, preview on a pull request, skip without credentials. |
 
 ## Security and abuse surface
@@ -530,19 +542,107 @@ A path cannot stop the last shape — a proxied page opening the shell itself �
 served with `Cross-Origin-Opener-Policy: same-origin` (`client/_headers`). Both halves ship together: a
 host that vendors `client/sw.js` without the header has the refusal and not the separation.
 
+### Accounts and sign-in
+
+Accounts-and-quotas §2. One row per mailbox in D1, a sign-in link that is also the verification, a
+record of which terms were accepted and when, and one field that suspends.
+
+| Route | What it does |
+|---|---|
+| `GET /signin` | The form. One email address. |
+| `POST /signin` | Stores a link and mails it. Answers the same page for an address with an account and one without. |
+| `GET /signin/<token>` | Shows a confirm button. **Does not spend the link** — a mail scanner fetching it must not sign anyone out of their own mail. |
+| `POST /signin/<token>` | Spends the link, proves the address, sets the cookie, sends you to `/terms` if you have not accepted them. |
+| `GET /terms` | The terms in force, with the version the mint will check. |
+| `POST /terms` | Records acceptance of the version the page showed, with a keyed hash of the address it came from. |
+| `POST /signout` | Clears the cookie. |
+
+The session cookie (`wf_account`) is a signed statement of *which account this browser proved* —
+`HttpOnly`, `Secure`, `SameSite=Lax`, 30 days — and it deliberately carries nothing else. Every route
+that acts on an account re-reads the row, so clearing `email_verified_at`, raising `TERMS_VERSION` or
+setting `suspended_at` takes effect on the next request, whatever cookie the browser holds.
+
+**What is stored, and for how long.**
+
+| Table | Columns | Kept |
+|---|---|---|
+| `accounts` | `account_id`, `email`, `email_verified_at`, `terms_version`, `terms_accepted_at`, `terms_ip_hash`, `suspended_at`, `created_at`, `last_signin_at` | Life of the account plus 30 days |
+| `sign_in_links` | SHA-256 of the token, `account_id`, `email`, `issued_at`, `expires_at`, `used_at`, `redeemed_ip_hash`, `revoked_at` | Seven days past expiry, then deleted |
+| `counters` | keyed-hashed bucket, window start, count | 24 hours |
+
+No raw address is stored anywhere: `terms_ip_hash` and `redeemed_ip_hash` are HMAC-SHA-256 under
+`IP_HASH_KEY`, because an unsalted hash of an IPv4 address is a lookup table away from the address.
+The token in the mail is never stored at all — only its hash — so a copy of the database cannot be
+turned into a live link. Nothing else is kept about a person: no user agent, no page content.
+
+**Rate limits**, all in D1 so the number is true across isolates rather than true per isolate:
+
+| Bucket | Bound |
+|---|---|
+| Sign-in requests per mailbox | 3 per hour |
+| Sign-in requests per client address | 10 per hour |
+| Redemptions per mailbox | 6 per hour |
+| Redemptions per client address | 30 per hour |
+| Tickets minted per account | 3 per hour |
+
+Refused attempts count against their window, so a flood cannot slide its own. A refusal is a **429**
+with `retry-after`, and the page says which limit and how long.
+
+**One mailbox is one account.** `accounts.email` is `UNIQUE` and the insert is `DO NOTHING` on the
+conflict, so a second sign-in attempt for an address signs the first account in rather than creating a
+second identity. Two mailboxes are two accounts; nothing links them, and account merging is not built.
+
+**Sign-in is the verification.** There is no password, no second factor and no recovery flow: a mailbox
+you lose is an account you lose, and the sign-in page says so. A link is single-use (the claim is one
+`UPDATE` whose `used_at IS NULL` predicate is read back as a row count, so two racing redemptions cannot
+both win), lasts one hour, and is bound to the address it was sent to. Issuing a link **revokes the
+previous one**, because two live links is a replay window.
+
+**Suspension** is one field and one action. There is no admin UI this round:
+
+```sh
+npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts SET suspended_at = unixepoch() * 1000 WHERE email = 'someone@example.com'"
+```
+
+**Bindings.** Named here, values not: `DB` (D1, `migrations_dir = "migrations"`), `EMAIL` (a
+`send_email` binding), and the secrets `TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`. Vars:
+`TICKET_KID`, `TICKET_CLASS`, `TERMS_VERSION`, `MAIL_FROM`, and `ABUSE_EMAIL` — which is **unset on
+purpose**: it is the operator's address to choose, and the pages render nothing at all rather than a
+placeholder a complaint could be sent to. With `DB` absent the account routes answer 503
+`accounts_not_configured`; with `EMAIL` or `MAIL_FROM` absent, `POST /signin` answers 503
+`mail_not_configured` and stores nothing. `/api/info` reports `accounts.configured`, `accounts.missing`,
+`accounts.mail` and `accounts.termsVersion`.
+
+Applying the schema and running the gates:
+
+```sh
+npx wrangler d1 create wayfarer-accounts           # prints the id for wrangler.toml
+npx wrangler d1 migrations apply wayfarer-accounts --remote
+node --test test/accounts.test.mjs test/signin.test.mjs test/ticket.test.mjs   # needs Node 24
+node test/accounts-workerd.mjs                     # the D1 path, over HTTP, under workerd
+```
+
+**Mail is not a stub.** The only transport is the platform's `send_email` binding; there is no API key
+in this repository and no code path that claims to have sent a message it did not. Cloudflare Email
+Sending's free tier delivers only to destinations verified in the account's Email Routing, so an
+arbitrary mailbox needs Workers Paid on that zone or a provider key — that choice is the operator's,
+and until it is made `POST /signin` refuses rather than half-working.
+
 ### `POST /ticket`: the account ticket the relay verifies
 
 Accounts-and-quotas §1, in two halves that never call each other: this Worker signs a ticket and the
-relay verifies it locally, so a relay that cannot reach this Worker is still a relay. The route mints
-one for the fixed test account (`TICKET_ACCOUNT`, default `test-account`) and nothing else — accounts,
-email verification and terms are §2 and do not exist yet.
+relay verifies it locally, so a relay that cannot reach this Worker is still a relay. It mints for the
+signed-in account (§2 above) and refuses, by name in the body, an account that is not signed in (`401
+not_signed_in`), not verified (`403 email_not_verified`), has not accepted the terms in force (`403
+terms_not_accepted`, with `x-terms-version-required`), or is suspended (`403 account_suspended`). It
+always answers `minted: false` and no ticket when it refuses.
 
 ```sh
 wrangler secret put TICKET_KEY          # the same bytes as the relay's --ticket-key file, 0600
 # relay: posthouse --ticket-key=k1:/etc/posthouse/ticket.key ...
-curl -XPOST https://demo.vaultless.dev/ticket
-# {"ticket":"v1.k1.test-account.free.1797...","account":"test-account","quota_class":"free",
-#  "expires_unix":1797...,"ttl_seconds":600}
+curl -XPOST --cookie 'wf_account=v1.…' https://demo.vaultless.dev/ticket
+# {"ticket":"v1.k1.acct_9f2c….free.1797…","account":"acct_9f2c…","quota_class":"free",
+#  "expires_unix":1797…,"ttl_seconds":600,"minted":true}
 ```
 
 - The format is `v1.<kid>.<account>.<class>.<exp>.<base64url(hmac_sha256(key, fields))>`, signed with
@@ -551,9 +651,8 @@ curl -XPOST https://demo.vaultless.dev/ticket
 - `TICKET_KID` (default `k1`) and `TICKET_CLASS` (default `free`) are vars; `TICKET_KEY` is a secret and
   is never echoed, logged or returned. Without it the route answers **503** rather than minting
   something nothing will verify, and `/api/info` says `ticket.configured: false`.
-- Three tickets an hour per address (`cf-connecting-ip`, which Cloudflare sets at the edge), then 429
-  with `retry-after`. The window is per isolate — the durable per-account count is §3's ledger — so it
-  is a rate, not a quota, and the relay's own per-session byte limit is the wall that holds.
+- Three tickets an hour per account, counted in D1. The relay's own per-session byte limit is still the
+  wall that holds against a session run flat out; the daily ledger is §3.
 - A key pasted with a trailing newline works: both halves trim trailing line endings, so the secret the
   Worker holds and the file the relay reads are the same key rather than one that verifies nothing.
 
