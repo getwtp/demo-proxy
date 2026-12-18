@@ -8,12 +8,13 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { relayFromToml, resolveRelay, sameRelay } from "../scripts/deploy-config.mjs";
+import { missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "verify-deploy.mjs");
@@ -21,9 +22,22 @@ const SCRIPT = path.join(ROOT, "scripts", "verify-deploy.mjs");
 const SHA = "8c69624e3f7a6a0f3f2b1c4d5e6f708192a3b4c5";
 const OTHER = "d08f5ab7c9e1f2a3b4c5d6e7f8091a2b3c4d5e6f";
 const RELAY = "wss://relay.example.com";
+const TOML = readFileSync(path.join(ROOT, "wrangler.toml"), "utf8");
 
-/** A deployment that answers `/version` and `/sw.js` the way a build would. */
-async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200 } = {}) {
+/** The posture this repository's `[vars]` means a deployment to have — what a
+ * live `/api/info` has to say before the site is the build. */
+function postureOf(vars) {
+  return {
+    hosts: String(vars.ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean).map((host) => host.toLowerCase()),
+    ports: String(vars.ALLOWED_PORTS ?? "").split(",").map(Number).filter((port) => Number.isInteger(port)),
+    allowsPrivateHosts: String(vars.ALLOW_PRIVATE_HOSTS ?? "") === "1",
+    maxConnects: Number(vars.MAX_CONNECTS),
+  };
+}
+const LIVE = postureOf(varsFromToml(TOML));
+
+/** A deployment that answers `/version`, `/sw.js` and `/api/info` the way a build would. */
+async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200, policy = null } = {}) {
   const server = createServer((request, response) => {
     if (request.url === "/version") {
       if (status !== 200) {
@@ -33,6 +47,12 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
       response
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify({ sha, dirty, builtAt: "2026-12-18T00:00:00.000Z", relay }));
+      return;
+    }
+    if (request.url === "/api/info") {
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ name: "demo-proxy", policy: policy ?? LIVE }));
       return;
     }
     if (request.url === "/sw.js") {
@@ -58,11 +78,12 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
 // Async, not `spawnSync`: this file is also the server the child reads from, and a
 // synchronous spawn blocks the event loop that would answer it — the first
 // version of this test deadlocked and looked like a hang in the check.
-function verify(url, { sha = SHA, relay = RELAY } = {}) {
+function verify(url, { sha = SHA, relay = RELAY, environment = null } = {}) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [SCRIPT, "--url", url, "--sha", sha, "--relay", relay, "--attempts", "2", "--wait", "10"],
+      [SCRIPT, "--url", url, "--sha", sha, "--relay", relay, "--attempts", "2", "--wait", "10",
+        ...(environment ? ["--env", environment] : [])],
       { encoding: "utf8", timeout: 30_000 },
       (error, stdout, stderr) => resolve({ status: error ? (error.code ?? -1) : 0, stdout, stderr }),
     );
@@ -144,4 +165,78 @@ test("two spellings of one endpoint compare equal", () => {
   assert.ok(sameRelay("https://relay.example.com", "wss://relay.example.com"));
   assert.ok(!sameRelay("wss://relay.example.com", "wss://relay.example.com/wtp"));
   assert.ok(!sameRelay("", "wss://relay.example.com"));
+});
+
+test("a deployment that is the build passes only when its posture is the file's", async (t) => {
+  const site = await serve();
+  t.after(site.close);
+  const run = await verify(site.url);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /\/version, \/sw\.js and \/api\/info agree/);
+});
+
+test("an unpinned deployment fails: a perfect bundle and no allowlist", async (t) => {
+  // The shape #38 published: the bundle was this commit, the vars were not. The
+  // asset layer and the stamp agree and the Worker dials anything.
+  const site = await serve({ policy: { ...LIVE, hosts: [] } });
+  t.after(site.close);
+  const run = await verify(site.url);
+  assert.equal(run.status, 1, run.stdout);
+  assert.ok(run.stderr.includes("pins 0 host(s) (none)"), run.stderr);
+  assert.ok(run.stderr.includes(`this checkout's [vars] says ${LIVE.hosts.length}`), run.stderr);
+});
+
+test("a deployment that waives the private-host refusal fails", async (t) => {
+  const site = await serve({ policy: { ...LIVE, allowsPrivateHosts: true } });
+  t.after(site.close);
+  const run = await verify(site.url);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /allowsPrivateHosts=true/);
+});
+
+test("the preview environment is held to its own [vars], not production's", async (t) => {
+  const preview = postureOf(varsFromToml(TOML, "env.preview.vars"));
+  const site = await serve({ policy: preview });
+  t.after(site.close);
+  const run = await verify(site.url, { environment: "preview" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(preview.hosts.length, 0, "the preview really is unpinned, so production's answer was not used");
+});
+
+test("a var written below a table header is not a var", () => {
+  // TOML puts a bare key in the table above it. This is the file #38 shipped: the
+  // D1 block sat between TERMS_VERSION and ALLOWED_HOSTS.
+  const misplaced = `[vars]
+RELAY_URL = "wss://relay.example.com"
+ALLOWED_PORTS = "443,80"
+
+[[d1_databases]]
+binding = "DB"
+
+ALLOWED_HOSTS = "www.wikipedia.org"
+MAX_STREAMS = "6"
+MAX_CONNECTS = "256"
+`;
+  const vars = varsFromToml(misplaced);
+  assert.equal(vars.RELAY_URL, "wss://relay.example.com");
+  assert.equal(Object.hasOwn(vars, "ALLOWED_HOSTS"), false, "the key after the table header belongs to the table");
+  assert.deepEqual(missingVars(vars), ["ALLOWED_HOSTS", "MAX_STREAMS", "MAX_CONNECTS"]);
+});
+
+test("this repository's wrangler.toml puts every var a deployment needs in [vars]", () => {
+  assert.deepEqual(missingVars(varsFromToml(TOML)), []);
+  assert.equal(varsFromToml(TOML).ALLOWED_HOSTS.split(",").length, 7, "the allowlist is the seven origins the shell advertises");
+});
+
+test("a posture that disagrees with the file is named field by field", () => {
+  const vars = varsFromToml(TOML);
+  assert.deepEqual(postureProblems(vars, { policy: LIVE }), [], "the deployment this file describes agrees with itself");
+  const problems = postureProblems(vars, {
+    policy: { hosts: ["www.wikipedia.org"], ports: [443], allowsPrivateHosts: true, maxConnects: 8 },
+  });
+  assert.equal(problems.length, 4, problems.join(" | "));
+  assert.match(problems[0], /pins 1 host\(s\)/);
+  assert.match(problems[1], /dials ports 443,/);
+  assert.match(problems[2], /allowsPrivateHosts=true/);
+  assert.match(problems[3], /allows 8 CONNECTs/);
 });
