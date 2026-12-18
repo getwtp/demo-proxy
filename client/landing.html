@@ -256,10 +256,11 @@
             <code>BLOCKED_BY_POLICY</code>, and the demo shows that sentence instead of a spinner.
           </li>
           <li>
-            <b>The origins are pinned, on purpose.</b> The demo advertises seven origins it verified
-            and refuses the rest with a name. It is not "unblock anything". A Cloudflare Worker relay
-            also cannot reach a Cloudflare-fronted destination at all, which is why this one runs on a
-            server.
+            <b>Seven origins are advertised, and that list is what was verified.</b> The address bar
+            takes any URL; a page that fails is named by the phase it failed in — relay, tls, connect,
+            body or address — never a blank tab. It is not "unblock anything": the relay dials TCP on
+            443 and 80 and refuses the rest, and a Cloudflare Worker relay cannot reach a
+            Cloudflare-fronted destination at all, which is why this one runs on a server.
           </li>
           <li>
             <b>A page in this shell cannot survive a dropped connection</b> yet: resumption works at
