@@ -10,7 +10,10 @@ import { connect } from "cloudflare:sockets";
 
 import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
+import { accounts as accountRoutes, state as accountState } from "./signin.js";
+import { state as mailState } from "./mail.js";
 import { TTL_SECONDS, config, ticket } from "./ticket.js";
+import { version as termsVersion } from "./terms.js";
 import { LIMITS } from "./wire.js";
 
 const NAME = "demo-proxy";
@@ -55,9 +58,23 @@ export default {
     }
 
     // The account ticket (accounts-and-quotas.md §1). The relay verifies it
-    // locally, so this is the only half that holds the key.
+    // locally, so this is the only half that holds the key. It mints for the
+    // signed-in account and refuses one that is unverified, un-termsed or
+    // suspended (§2).
     if (url.pathname === "/ticket") {
       return ticket(request, env);
+    }
+
+    // Accounts, sign-in and the terms record (accounts-and-quotas.md §2). These
+    // are the only pages this Worker renders rather than serves, because they
+    // carry what the deployment is configured with.
+    if (
+      url.pathname === "/signin" ||
+      url.pathname.startsWith("/signin/") ||
+      url.pathname === "/terms" ||
+      url.pathname === "/signout"
+    ) {
+      return accountRoutes(request, env, url);
     }
 
     // Which commit this Worker is. `build.mjs` stamps it from the tree it
@@ -88,6 +105,17 @@ export default {
           // 503 is a misconfiguration, and a reader who cannot see it from here
           // would go looking at the relay.
           ticket: { configured: config(env).secret !== "", ttlSeconds: TTL_SECONDS },
+          // Whether a person can actually sign in here: the database, the
+          // secrets it needs and the mail binding. A deployment that answers 503
+          // on /signin says which half is missing here rather than looking like a
+          // broken page.
+          accounts: {
+            configured: accountState(env).ready,
+            missing: accountState(env).missing ?? null,
+            mail: mailState(env).configured,
+            mailMissing: mailState(env).missing,
+            termsVersion: termsVersion(env),
+          },
           policy: {
             ports: rules.ports,
             hosts: rules.hosts,

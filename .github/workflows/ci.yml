@@ -65,6 +65,23 @@ jobs:
             console.log(m.assets.map((a) => a.name + ' ' + a.version + ' ' + a.sha256.slice(0, 12)).join(' | '));
           "
 
+  # Accounts, sign-in, the terms record and the mint (§1 and §2 of
+  # accounts-and-quotas.md). Node 24 because `node:sqlite` is unflagged there and
+  # still behind a flag on 22; the store runs on it, through a stand-in for D1's
+  # own request surface (`test/helpers/d1.mjs`), so the adapter in `worker/db.js`
+  # is what these gates execute. No browser, no network, no workerd.
+  accounts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: one account per mailbox, a link that works once, assent, and the mint's refusals
+        run: node --test test/accounts.test.mjs test/signin.test.mjs test/ticket.test.mjs
+
   browser-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 18
