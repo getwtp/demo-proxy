@@ -42,8 +42,9 @@ flowchart LR
 
 ## Gates: what runs where, and when
 
-Six commands. Two are the gates; two decide the generated coverage page; one is the direct-drive of
-the app; the last is a pre-release sweep of the public web.
+Seven commands. Four are the gates; two decide the generated coverage page; one is the direct-drive of
+the app; the last two go to the public web — once before a release, and once after a deploy to count
+what the deployment actually did.
 
 | Command | What it drives | Network | Runs |
 |---|---|---|---|
@@ -54,6 +55,7 @@ the app; the last is a pre-release sweep of the public web.
 | `npm run test:coverage:render` | the page's own rendering: row counts, failures, aggregates and the latency figure read from a real browser | none | CI, every push and pull request |
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
 | `npm run test:sweep` | the 20-check sweep against **seven real public origins** and a real dead one | the public internet | before a release, by hand |
+| `npm run test:series` | the same seven origins, **N iterations with a fresh browser each**, against a deployment that is already up: passes, and a block stops the series at the iteration and the page it died on | the public internet | after a deploy, by hand |
 | `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
 
 The browser gate is deterministic because it never leaves the machine: `test/fixtures.mjs` serves the

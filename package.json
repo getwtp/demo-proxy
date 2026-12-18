@@ -20,6 +20,7 @@
     "test:coverage:sources": "node test/coverage-sources.mjs",
     "test:coverage:render": "node test/coverage-render.mjs",
     "test:sweep": "node test/e2e.mjs",
+    "test:series": "node test/series.mjs",
     "test:e2e": "node test/e2e.mjs",
     "clean:strays": "node test/gate.mjs --clean"
   },
