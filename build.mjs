@@ -109,6 +109,11 @@ await writeFile(
   path.join(WASM, "manifest.json"),
   JSON.stringify({ pinnedBy: "wasm-pins.json", assets: manifest }, null, 2),
 );
+// `client/tls.js` is the reference worker's file byte for byte (see
+// worker-pin.json), so it asks for `/wtls.wasm` at the root. Serving the pinned
+// bytes there as well keeps the copy honest instead of giving it one line of
+// local drift; the bytes are the ones wasm-pins.json already checks.
+await copyFile(path.join(WASM, "wtls.wasm"), path.join(PUBLIC, "wtls.wasm"));
 
 const relayUrl = String(process.env.RELAY_URL ?? "").trim();
 if (relayUrl !== "" && !/^(wss?|https?):\/\/[^/]+/.test(relayUrl)) {
