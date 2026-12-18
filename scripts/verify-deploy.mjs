@@ -26,7 +26,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
+import { bindsD1, postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STAMP = path.join(ROOT, "worker", "build-stamp.js");
@@ -67,7 +67,7 @@ async function get(target) {
  * One attempt. Returns the disagreements, each already a sentence a person can
  * act on; an empty list means the live site is the build.
  */
-async function inspect(origin, expectSha, expectRelay, expectVars) {
+async function inspect(origin, expectSha, expectRelay, expectVars, expectD1) {
   const problems = [];
 
   let stamp;
@@ -116,7 +116,7 @@ async function inspect(origin, expectSha, expectRelay, expectVars) {
     if (answer.status !== 200) {
       problems.push(`GET /api/info answered ${answer.status}, so this deployment does not publish its policy`);
     } else {
-      problems.push(...postureProblems(expectVars, JSON.parse(answer.body)));
+      problems.push(...postureProblems(expectVars, JSON.parse(answer.body), { d1: expectD1 }));
     }
   } catch (error) {
     problems.push(`GET /api/info failed: ${error?.message ?? error}`);
@@ -146,7 +146,9 @@ async function main() {
   // deploy that is right by its own configuration.
   const environment = arg("env", "");
   const section = environment === "" ? "vars" : `env.${environment}.vars`;
-  const expectVars = varsFromToml(readFileSync(TOML, "utf8"), section);
+  const toml = readFileSync(TOML, "utf8");
+  const expectVars = varsFromToml(toml, section);
+  const expectD1 = bindsD1(toml);
   if (Object.keys(expectVars).length === 0) usage(`wrangler.toml has no [${section}], so there is nothing to hold the deployment to`);
   const attempts = Math.max(1, Number(arg("attempts", "6")) || 1);
   const waitMs = Math.max(0, Number(arg("wait", "3000")) || 0);
@@ -164,7 +166,7 @@ async function main() {
   const started = Date.now();
   let problems = ["the first attempt did not run"];
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    problems = await inspect(origin, expectSha, expectRelay, expectVars);
+    problems = await inspect(origin, expectSha, expectRelay, expectVars, expectD1);
     if (problems.length === 0) {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       console.log(`live  ${origin} is build ${expectSha}`);

@@ -95,7 +95,7 @@ const list = (value) => String(value ?? "").split(",").map((part) => part.trim()
  * a perfect bundle and dials anything — so this reads the posture the Worker
  * publishes and holds it to the file.
  */
-export function postureProblems(vars, info) {
+export function postureProblems(vars, info, { d1 = false } = {}) {
   const policy = info?.policy;
   if (!policy || typeof policy !== "object") {
     return ["GET /api/info published no policy block, so this deployment says nothing about what it dials"];
@@ -122,7 +122,36 @@ export function postureProblems(vars, info) {
   if (vars.MAX_CONNECTS !== undefined && Number(policy.maxConnects) !== Number(vars.MAX_CONNECTS)) {
     problems.push(`the live Worker allows ${policy.maxConnects} CONNECTs per session, this checkout's [vars] says ${vars.MAX_CONNECTS}`);
   }
+  // The flag the empty allowlist is read through. A card that says `false` here
+  // while naming hosts is disagreeing with itself, and one that says `false`
+  // while naming none is the deployment this whole check exists for.
+  const pinned = expectedHosts.length > 0;
+  if (policy.hostListPinned !== pinned) {
+    problems.push(`the live Worker says hostListPinned=${policy.hostListPinned}, and [vars] ${pinned ? "pins" : "does not pin"} a list`);
+  }
+
+  // Accounts come from the D1 binding, so the deployment's own answer is checked
+  // against the binding this checkout has: a Worker with a database that says it
+  // has no accounts, or one without a database that says it has, is a
+  // configuration that did not arrive.
+  if (d1 && info?.accounts?.configured !== true) {
+    problems.push(`this checkout binds the DB database and the live Worker says accounts.configured=${info?.accounts?.configured}`);
+  }
+  if (!d1 && info?.accounts?.configured === true) {
+    problems.push("the live Worker says accounts are configured and this checkout binds no database");
+  }
+
+  // A ticket whose kid names nothing is refused exactly like a bad signature, so
+  // the kid has to be readable from outside the Worker that mints with it.
+  if (info?.ticket?.configured === true && String(info.ticket.kid ?? "") === "") {
+    problems.push("the live Worker mints tickets and publishes no kid, so a kid mismatch would be invisible");
+  }
   return problems;
+}
+
+/** Whether this checkout binds the account database. */
+export function bindsD1(toml) {
+  return /^\s*\[\[d1_databases\]\]/m.test(String(toml ?? "")) && /^\s*binding\s*=\s*"DB"/m.test(String(toml ?? ""));
 }
 
 /** The same endpoint, comparable: no trailing slash, http(s) folded to ws(s). */
