@@ -530,6 +530,33 @@ A path cannot stop the last shape — a proxied page opening the shell itself �
 served with `Cross-Origin-Opener-Policy: same-origin` (`client/_headers`). Both halves ship together: a
 host that vendors `client/sw.js` without the header has the refusal and not the separation.
 
+### `POST /ticket`: the account ticket the relay verifies
+
+Accounts-and-quotas §1, in two halves that never call each other: this Worker signs a ticket and the
+relay verifies it locally, so a relay that cannot reach this Worker is still a relay. The route mints
+one for the fixed test account (`TICKET_ACCOUNT`, default `test-account`) and nothing else — accounts,
+email verification and terms are §2 and do not exist yet.
+
+```sh
+wrangler secret put TICKET_KEY          # the same bytes as the relay's --ticket-key file, 0600
+# relay: posthouse --ticket-key=k1:/etc/posthouse/ticket.key ...
+curl -XPOST https://demo.vaultless.dev/ticket
+# {"ticket":"v1.k1.test-account.free.1797...","account":"test-account","quota_class":"free",
+#  "expires_unix":1797...,"ttl_seconds":600}
+```
+
+- The format is `v1.<kid>.<account>.<class>.<exp>.<base64url(hmac_sha256(key, fields))>`, signed with
+  `crypto.subtle` so the bundle grows nothing for it. `test/ticket.test.mjs` holds it to the same vector
+  as getwtp/posthouse's `tests/ticket.rs`: if either side's encoding moves, one of the two fails.
+- `TICKET_KID` (default `k1`) and `TICKET_CLASS` (default `free`) are vars; `TICKET_KEY` is a secret and
+  is never echoed, logged or returned. Without it the route answers **503** rather than minting
+  something nothing will verify, and `/api/info` says `ticket.configured: false`.
+- Three tickets an hour per address (`cf-connecting-ip`, which Cloudflare sets at the edge), then 429
+  with `retry-after`. The window is per isolate — the durable per-account count is §3's ledger — so it
+  is a rate, not a quota, and the relay's own per-session byte limit is the wall that holds.
+- A key pasted with a trailing newline works: both halves trim trailing line endings, so the secret the
+  Worker holds and the file the relay reads are the same key rather than one that verifies nothing.
+
 ### Pinned origins
 
 `wrangler.toml` pins `ALLOWED_HOSTS` to the seven origins `client/known-origins.json` advertises, and to
