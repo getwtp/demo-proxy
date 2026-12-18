@@ -14,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
+import { bindsD1, missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "verify-deploy.mjs");
@@ -32,12 +32,16 @@ function postureOf(vars) {
     ports: String(vars.ALLOWED_PORTS ?? "").split(",").map(Number).filter((port) => Number.isInteger(port)),
     allowsPrivateHosts: String(vars.ALLOW_PRIVATE_HOSTS ?? "") === "1",
     maxConnects: Number(vars.MAX_CONNECTS),
+    hostListPinned: String(vars.ALLOWED_HOSTS ?? "").trim() !== "",
   };
 }
 const LIVE = postureOf(varsFromToml(TOML));
+const D1 = bindsD1(TOML);
+const ACCOUNTS = D1 ? { configured: true, mail: false } : { configured: false };
+const TICKETS = { configured: true, kid: varsFromToml(TOML).TICKET_KID ?? "k1" };
 
 /** A deployment that answers `/version`, `/sw.js` and `/api/info` the way a build would. */
-async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200, policy = null } = {}) {
+async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200, policy = null, accounts = ACCOUNTS, ticket = TICKETS } = {}) {
   const server = createServer((request, response) => {
     if (request.url === "/version") {
       if (status !== 200) {
@@ -52,7 +56,7 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
     if (request.url === "/api/info") {
       response
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ name: "demo-proxy", policy: policy ?? LIVE }));
+        .end(JSON.stringify({ name: "demo-proxy", accounts: accounts ?? undefined, ticket: ticket ?? undefined, policy: policy ?? LIVE }));
       return;
     }
     if (request.url === "/sw.js") {
@@ -234,9 +238,56 @@ test("a posture that disagrees with the file is named field by field", () => {
   const problems = postureProblems(vars, {
     policy: { hosts: ["www.wikipedia.org"], ports: [443], allowsPrivateHosts: true, maxConnects: 8 },
   });
-  assert.equal(problems.length, 4, problems.join(" | "));
+  assert.equal(problems.length, 5, problems.join(" | "));
   assert.match(problems[0], /pins 1 host\(s\)/);
   assert.match(problems[1], /dials ports 443,/);
   assert.match(problems[2], /allowsPrivateHosts=true/);
   assert.match(problems[3], /allows 8 CONNECTs/);
+  assert.match(problems[4], /hostListPinned=undefined/);
+});
+
+test("the 90a04d9 state — no allowlist, no accounts, no kid — fails on every count", async (t) => {
+  // What the rolled-back deployment answered earlier tonight, taken from its own
+  // /api/info: an empty allowlist, no accounts block, no ticket block. This is the
+  // state the gate exists for, so it is the one that must be red.
+  const site = await serve({
+    policy: { ports: [443, 80], hosts: [], hostListPinned: false, allowsPrivateHosts: false, maxConnects: 256 },
+    accounts: null,
+    ticket: null,
+  });
+  t.after(site.close);
+  const run = await verify(site.url);
+  assert.equal(run.status, 1, run.stdout);
+  assert.ok(run.stderr.includes("pins 0 host(s) (none)"), run.stderr);
+  assert.ok(run.stderr.includes("hostListPinned=false"), run.stderr);
+  assert.ok(run.stderr.includes("accounts.configured=undefined"), run.stderr);
+});
+
+test("a Worker that mints tickets and publishes no kid fails", async (t) => {
+  const site = await serve({ ticket: { configured: true, kid: "" } });
+  t.after(site.close);
+  const run = await verify(site.url);
+  assert.equal(run.status, 1, run.stdout);
+  assert.ok(run.stderr.includes("publishes no kid"), run.stderr);
+});
+
+test("a Worker that has no database and claims accounts fails", () => {
+  const vars = varsFromToml(TOML);
+  const problems = postureProblems(vars, { accounts: { configured: true }, policy: LIVE }, { d1: false });
+  assert.equal(problems.length, 1, problems.join(" | "));
+  assert.ok(problems[0].includes("binds no database"), problems[0]);
+});
+
+test("a database with no accounts behind it fails", () => {
+  const vars = varsFromToml(TOML);
+  const problems = postureProblems(vars, { accounts: { configured: false }, policy: LIVE }, { d1: true });
+  assert.equal(problems.length, 1, problems.join(" | "));
+  assert.ok(problems[0].includes("accounts.configured=false"), problems[0]);
+});
+
+test("a card whose hostListPinned disagrees with the hosts it names fails", () => {
+  const vars = varsFromToml(TOML);
+  const [problem] = postureProblems(vars, { policy: { ...LIVE, hostListPinned: false } });
+  assert.ok(problem.includes("hostListPinned=false"), problem);
+  assert.deepEqual(postureProblems(vars, { policy: { ...LIVE, hostListPinned: true } }), []);
 });
