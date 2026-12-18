@@ -53,11 +53,14 @@ TICKET_CLASS = "free"
 # again. It is a var and not a secret: it is public, it is on the page.
 TERMS_VERSION = "1"
 
-# ABUSE_EMAIL is deliberately absent, and unset is a decision rather than an
-# omission: it is Oliver's address to choose, and the terms and sign-in pages
-# render nothing at all rather than a placeholder that a complaint could be sent
-# to. Set it to render the one sentence that names where a report goes.
-# ABUSE_EMAIL = "abuse@example.com"
+# Where an abuse report goes. It is a var and not a secret, and it is not
+# internal: the relay's policy card already publishes it as its operator's
+# address, and the sign-in and terms pages name it so a reader has somewhere to
+# send a complaint without reading source. Unset is the other honest state — the
+# pages then render no sentence at all rather than a placeholder nobody reads.
+# Both are tested (`test/signin.test.mjs`, "the abuse address is rendered when
+# configured and absent when not").
+ABUSE_EMAIL = "abuse@vaultless.dev"
 
 # Sign-in mail goes out through Resend, and neither half of that is in this file:
 # the key is the secret `RESEND_API_KEY`, and the sender — a From address on the

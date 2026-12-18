@@ -605,11 +605,13 @@ npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts 
 ```
 
 **Bindings.** Named here, values not: `DB` (D1, `migrations_dir = "migrations"`), and the secrets
-`TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`, `RESEND_API_KEY`, `MAIL_FROM` and `ABUSE_EMAIL`. Vars:
-`TICKET_KID`, `TICKET_CLASS`, `TERMS_VERSION`. The last three secrets are **deployment values, not code**
-and are set with `wrangler secret put` (they name a mailbox and a key, and neither belongs in this
-repository); `ABUSE_EMAIL` is **unset on purpose**: it is the operator's address to choose, and the pages
-render nothing at all rather than a placeholder a complaint could be sent to. With `DB` absent the
+`TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`, `RESEND_API_KEY` and `MAIL_FROM`. Vars: `TICKET_KID`,
+`TICKET_CLASS`, `TERMS_VERSION`, `ABUSE_EMAIL`. The secrets are **deployment values, not code** and are set
+with `wrangler secret put` (they name keys and a mailbox, and none of them belongs in this repository).
+`ABUSE_EMAIL` is a var and **public on purpose**: it is the address a report goes to, the relay's policy
+card publishes the same one, and the sign-in and terms pages name it so a reader never has to read source
+to find it. Clearing it is the other honest state — the pages then say nothing rather than name a
+placeholder — and both are asserted in `test/signin.test.mjs`. With `DB` absent the
 account routes answer 503 `accounts_not_configured`; with `RESEND_API_KEY` or `MAIL_FROM` absent,
 `POST /signin` answers 503 `mail_not_configured` and stores nothing. `/api/info` reports
 `accounts.configured`, `accounts.missing`, `accounts.mail`, `accounts.mailTransport`,
