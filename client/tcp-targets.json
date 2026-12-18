@@ -1,0 +1,37 @@
+{
+  "note": "Pinned destinations for the TCP console. Each was dialled through the live posthouse relay at wss://relay.oliverbigbee.hackclub.app on 2026-12-18 and its answer recorded here; the `first` field is what actually came back, not what was expected. Nothing is on this list because it ought to work.",
+  "checked": "2026-12-18",
+  "relay": "wss://relay.oliverbigbee.hackclub.app",
+  "targets": [
+    {
+      "id": "ssh",
+      "label": "GitHub's SSH endpoint",
+      "host": "ssh.github.com",
+      "port": 443,
+      "open": true,
+      "what": "An SSH server on port 443, which GitHub runs so that a firewall allowing only web ports still lets you in. No browser has an SSH client, and no page can open a socket: this console hands you the raw stream and nothing between you and it parses anything.",
+      "first": "SSH-2.0-464115d6\r\n",
+      "send": "SSH-2.0-WayfarerConsole_1.0\r\n"
+    },
+    {
+      "id": "http",
+      "label": "HTTP, typed by hand",
+      "host": "httpbingo.org",
+      "port": 80,
+      "open": true,
+      "what": "There is no HTTP library anywhere in this path — the relay forwards bytes and parses nothing, and this page writes exactly what you type. Type the request yourself and the reply is the origin's own.",
+      "first": "HTTP/1.1 402 Payment Required\r\n",
+      "send": "GET /get HTTP/1.1\r\nHost: httpbingo.org\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "id": "irc",
+      "label": "IRC (refused by policy)",
+      "host": "irc.libera.chat",
+      "port": 6667,
+      "open": false,
+      "what": "Measured refusal, and the reason the console has a state for it: this relay dials ports 443 and 80 only, so a plaintext IRC port is refused before a resolver or a socket exists. The console shows the relay's own code and sentence, not a spinner.",
+      "first": "RESET 0x0104 port 6667",
+      "send": "NICK wayfarer-demo\r\nUSER wayfarer-demo 0 * :wayfarer demo\r\n"
+    }
+  ]
+}

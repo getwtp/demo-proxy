@@ -4,6 +4,9 @@
 //   public/sw.js                           the service worker, bundled into one
 //                                          classic script so it runs on Safari
 //   public/{index.html,app.js,style.css}   the shell
+//   public/{tcp.html,tcp.js,tcp-targets.json}
+//                                          the raw-TCP console
+//   public/landing.html                    the one-page explainer
 //   public/known-origins.json              the curated origin list
 //   public/{coverage.html,coverage.sources.json}
 //                                          the generated coverage page and its
@@ -189,8 +192,20 @@ await bundle("sw.js", "iife");
 step("bundle the shell");
 await bundle("app.js", "esm");
 
+step("bundle the raw-TCP console");
+await bundle("tcp.js", "esm");
+
 step("copy the static shell");
-for (const name of ["index.html", "style.css", "known-origins.json", "app.webmanifest", "_headers"]) {
+for (const name of [
+  "index.html",
+  "style.css",
+  "known-origins.json",
+  "app.webmanifest",
+  "_headers",
+  "tcp.html",
+  "tcp-targets.json",
+  "landing.html",
+]) {
   await copyFile(path.join(CLIENT, name), path.join(PUBLIC, name));
 }
 

@@ -409,6 +409,23 @@ An external source (a sibling repository) is verified against its checkout when 
 recorded with `repo@commit` when it is not, which is how CI stays hermetic without pretending the
 quote was checked there.
 
+## Two pages that are not the shell
+
+- **`/landing.html`**, one self-contained file, inline CSS and no script: what the thing is, what it
+  does for a reader, the counted result (20 of 20 iterations, 140 of 140 origin visits, 0 blocks) and
+  the limits with their numbers, linking the guide and the demo. It is served beside the shell rather
+  than at `/`, because `/` is the product and `client/_headers` gives it its `COOP` header.
+- **`/tcp.html`**, the raw-TCP console: one WTP stream to one destination, and every byte on the page
+  is either the destination's or the one you typed. Pick `ssh.github.com:443` and you read an SSH
+  version string and its KEXINIT — a socket no web page can open — or `httpbingo.org:80` and type the
+  request yourself. The third destination, plaintext IRC, is refused by the relay's port policy and
+  the page shows the relay's own code and sentence, which is the point: a refusal is a state, not a
+  spinner. Destinations are pinned in `client/tcp-targets.json`, each with the first bytes it actually
+  returned; `?target=host:port` and `?relay=wss://…` point the page somewhere else, and the relay's
+  policy is still what decides. The checks in `test/gate.mjs` drive a loopback TCP fixture through it
+  (greeting, echo, and a port the policy refuses) and `test/tcp-targets.test.mjs` refuses a list entry
+  that claims a port the relay does not dial.
+
 ## The shell, concretely
 
 - Tabs with per-tab title, favicon and close; back/forward/reload/stop; history and bookmarks;
@@ -443,6 +460,9 @@ quote was checked there.
 | `client/_headers` | `Cross-Origin-Opener-Policy: same-origin` on the shell document: the half of the mint gate that the worker cannot enforce by path. |
 | `client/{index.html,app.js,style.css}` | The shell. |
 | `client/known-origins.json` | The verified origin list, and when it was last checked. |
+| `client/landing.html` | The one-page explainer a stranger reads first. |
+| `client/{tcp.html,tcp.js,tcp-targets.json}` | The raw-TCP console: the page, its wiring over `wtp.js`, and the pinned destinations with the bytes each returned. |
+| `test/tcp-targets.test.mjs` | What the console's destination list may claim: an open entry is on a dialled port and was measured answering; a refused one carries the relay's own code. |
 | `wasm-pins.json` | The three wasm assets, pinned by release tag and SHA-256. The build's fail-closed input. |
 | `build.mjs` | Verifies and fetches the pinned wasm, bundles the worker and the shell, applies the relay, and stamps the commit it built. |
 | `scripts/deploy-config.mjs` | Where the relay comes from: `--own-relay`, `RELAY_URL`, then `wrangler.toml`. No answer is an error. |

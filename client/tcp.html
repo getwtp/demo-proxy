@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="A raw TCP console over a Wayfarer relay: an SSH stream, an HTTP request typed by hand, and a refusal shown as a refusal. No HTTP library anywhere in the path."
+    />
+    <title>Raw TCP — demo-proxy</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b6cf6'/%3E%3Cpath d='M6 21.5 16 7l10 14.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      .tcp {
+        max-width: 58rem;
+        margin: 0 auto;
+        padding: 1.5rem 1.25rem 3rem;
+        font: 15px/1.55 var(--font);
+        color: var(--ink);
+      }
+      .tcp a {
+        color: var(--accent);
+      }
+      .tcp .back {
+        font-size: 0.9em;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      .tcp h1 {
+        font-size: 1.55rem;
+        letter-spacing: -0.01em;
+        margin: 0.6rem 0 0.4rem;
+      }
+      .tcp .lede {
+        color: var(--muted);
+        max-width: 44rem;
+      }
+      .targets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin: 1.1rem 0 0.5rem;
+      }
+      .targets button {
+        font: inherit;
+        font-size: 0.9em;
+        padding: 0.45rem 0.75rem;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .targets button[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      #labels {
+        color: var(--muted);
+        font-size: 0.92em;
+        min-height: 3.2em;
+        max-width: 46rem;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+        margin: 0.6rem 0;
+      }
+      .controls button {
+        font: inherit;
+        font-size: 0.92em;
+        padding: 0.4rem 0.85rem;
+        border-radius: 8px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface-2);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .controls button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .controls label {
+        font-size: 0.88em;
+        color: var(--muted);
+      }
+      #state {
+        font: 0.8rem/1 var(--mono);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 0.3rem 0.5rem;
+        border-radius: 6px;
+        background: var(--surface-3);
+        color: var(--muted);
+      }
+      #state[data-state="open"] {
+        color: var(--ok);
+      }
+      #state[data-state="refused"],
+      #state[data-state="failed"] {
+        color: var(--warn);
+      }
+      #where,
+      #stats {
+        font: 0.82rem/1 var(--mono);
+        color: var(--muted);
+      }
+      #log {
+        height: 22rem;
+        overflow: auto;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
+        font: 0.84rem/1.45 var(--mono);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #log .line {
+        margin: 0 0 0.2rem;
+      }
+      #log .out {
+        color: var(--muted);
+      }
+      #log .out::before {
+        content: "";
+      }
+      #log .in {
+        color: var(--ink);
+      }
+      #log .state {
+        color: var(--warn);
+      }
+      #log pre.dump {
+        margin: 0.2rem 0 0.4rem;
+        color: var(--muted);
+      }
+      #send-form {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.6rem;
+      }
+      #send-form[hidden] {
+        display: none;
+      }
+      #send-input {
+        flex: 1;
+        font: 0.88rem/1 var(--mono);
+        padding: 0.55rem 0.7rem;
+        border-radius: 8px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink);
+      }
+      .fine {
+        color: var(--faint);
+        font-size: 0.85em;
+        max-width: 46rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="tcp">
+      <a class="back" href="/">← the shell</a>
+      <h1>Raw TCP, no HTTP in the path</h1>
+      <p class="lede">
+        A web page cannot open a socket. This one holds a TCP stream to a server of your choosing,
+        through a Wayfarer relay, and shows you the bytes: nothing between this page and the
+        destination parses anything. Pick a destination, connect, and type.
+      </p>
+
+      <div class="targets" id="targets" role="group" aria-label="Destinations"></div>
+      <p id="labels"></p>
+
+      <div class="controls">
+        <button type="button" id="connect" disabled>Connect</button>
+        <button type="button" id="drop" disabled>Disconnect</button>
+        <span id="state" data-state="idle" aria-live="polite">idle</span>
+        <span id="where"></span>
+        <span id="stats"></span>
+        <label><input type="checkbox" id="hexdump" /> hexdump binary</label>
+      </div>
+
+      <div id="log" role="log" aria-live="polite" aria-label="Bytes from the stream"></div>
+
+      <form id="send-form" hidden>
+        <input id="send-input" type="text" autocomplete="off" spellcheck="false" aria-label="Bytes to send, one line" placeholder="one line, sent with CRLF" />
+        <button type="submit">Send</button>
+        <button type="button" id="preset">Send the preset</button>
+      </form>
+
+      <p class="fine">
+        The destinations are pinned, and each was dialled through the relay before it was written
+        here (<code>client/tcp-targets.json</code>). This relay dials <strong>ports 443 and 80</strong>
+        and refuses everything else before it resolves a name — that is why the IRC target ends in a
+        refusal rather than a chat, and the refusal is shown with the relay's own code and sentence.
+        Measured 2026-12-18.
+      </p>
+      <p class="fine">
+        There is no sandbox here and no rewriting: the stream is raw, which is the whole point. Open
+        this page with <code>?relay=wss://your-relay</code> to point it at your own relay.
+      </p>
+    </main>
+    <script type="module" src="/tcp.js"></script>
+  </body>
+</html>
