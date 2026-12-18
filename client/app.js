@@ -446,8 +446,32 @@ async function load(tab, url, { mode = "push", replace = false } = {}) {
   syncPane(tab);
   updateTabNode(tab);
   syncChrome(tab);
+  armWatchdog(tab);
   tab.frame.src = proxyUrl(tab.token, url);
   saveState();
+}
+
+// A worker whose thread has stopped cannot answer, and nothing in the page can
+// make it start again. So a navigation that produces no page in WATCHDOG_MS
+// unregisters the worker and reloads the tab - once, with a line that says what
+// happened and that it is a known defect. A second time it says so and stops:
+// a tab that reloads its way around a bug is worse than one that reports it.
+const WATCHDOG_MS = 20_000;
+const WATCHDOG_KEY = "wayfarer-watchdog";
+
+function armWatchdog(tab) {
+  clearTimeout(tab.watchdog);
+  tab.watchdog = setTimeout(() => {
+    const runs = Number(sessionStorage.getItem(WATCHDOG_KEY) ?? "0");
+    sessionStorage.setItem(WATCHDOG_KEY, String(runs + 1));
+    if (runs >= 1) {
+      setStatus("The proxy worker stopped responding again. Reload the page to try once more - this is a known defect.", 60_000);
+      return;
+    }
+    setStatus("The proxy worker stopped responding, so this tab is reloading once. This is a known defect, not your connection.", 60_000);
+    const done = () => location.reload();
+    navigator.serviceWorker.getRegistration().then((registration) => registration && registration.unregister()).then(done, done);
+  }, WATCHDOG_MS);
 }
 
 function navigateFromAddress(raw) {
@@ -477,6 +501,7 @@ function onFrameLoad(tab) {
   if (!loc.pathname.startsWith(PREFIX)) return;
 
   const target = targetOf(loc.pathname, loc.search, tab.url);
+  clearTimeout(tab.watchdog);
   tab.loading = false;
   if (!target) {
     tab.error = "address";
@@ -847,6 +872,12 @@ async function startWorker() {
       });
     }
     await navigator.serviceWorker.ready;
+    // Measurement only: the worker posts a breadcrumb ring every second, and a
+    // worker that has stopped posting is a worker whose thread is blocked. The
+    // last entry with no `exit` beside it is the call that never returned.
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "crumbs") window.__crumbs = event.data;
+    });
     postToWorker({ type: "config", relay: state.settings.relay });
     postToWorker({ type: "status" });
     return true;
