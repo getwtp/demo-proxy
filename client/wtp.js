@@ -32,7 +32,20 @@ const WOULD_BLOCK = -11;
 // messages a second and that is fine for an instrument that is off by default.
 const HOT = new Set();
 
-export const crumbs = { ring: new Array(64).fill(null), at: 0, seq: 0, inside: null, since: 0, clients: [] };
+// What the dispatch loop did, beside what the ring says it was doing. A block
+// that the debugger cannot pause is wasm or the embedder, and a loop that keeps
+// asking wasm for work costs nothing per turn but never ends: the counts are the
+// difference between "one call held the thread" and "the host never stopped
+// calling".
+export const crumbs = {
+  ring: new Array(64).fill(null),
+  at: 0,
+  seq: 0,
+  inside: null,
+  since: 0,
+  clients: [],
+  counts: { polls: 0, pumps: 0, dispatches: 0 },
+};
 
 function note(entry) {
   crumbs.seq += 1;
@@ -95,6 +108,7 @@ function startCrumbs(scope) {
             inside: crumbs.inside,
             sinceMs: crumbs.inside ? Date.now() - crumbs.since : 0,
             seq: crumbs.seq,
+            counts: { ...crumbs.counts },
             ring: crumbs.ring.filter(Boolean).slice(-64),
           });
         }
@@ -158,6 +172,7 @@ export class RelaySession {
   #pump() {
     if (!this.core || !this.transport) return;
     for (;;) {
+      if (this.crumbed) crumbs.counts.pumps += 1;
       const n = this.core.waf_take_output(this.handle, this.out, SCRATCH);
       if (n <= 0) break;
       this.transport.send(this.mem().slice(this.out, this.out + n));
@@ -180,7 +195,9 @@ export class RelaySession {
   }
 
   #dispatch() {
+    if (this.crumbed) crumbs.counts.dispatches += 1;
     for (;;) {
+      if (this.crumbed) crumbs.counts.polls += 1;
       const n = this.core.waf_poll(this.handle, this.out, 4096);
       if (n <= 0) break;
       const view = new DataView(this.core.memory.buffer);
