@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 
 import { accounts, LIMITS } from "../worker/signin.js";
 import { keyedHex } from "../worker/digest.js";
+import * as mailer from "../worker/mail.js";
 import * as session from "../worker/session.js";
 import { ticket } from "../worker/ticket.js";
 import { d1 } from "./helpers/d1.mjs";
@@ -26,10 +27,37 @@ const T0 = 1_800_000_000_000;
 const SESSION_KEY = "a session key that is comfortably over 32 bytes";
 const IP_HASH_KEY = "an ip hash key, over sixteen bytes";
 const TICKET_KEY = "a shared test vector key, 32 bytes!";
+const RESEND_KEY = "re_test_only_not_a_live_key_0000";
 const ADDRESS = "203.0.113.7";
 
+// Mail leaves the Worker as one HTTP request to Resend, so what the harness
+// intercepts is the platform's `fetch` — the same call a deployment makes. Each
+// entry in `sent` is the request as it went out: url, headers and parsed body.
+const platformFetch = globalThis.fetch;
+let delivery = { mode: "ok", requests: [] };
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  if (!url.startsWith(mailer.ENDPOINT)) return platformFetch(input, init);
+  const request = {
+    url,
+    headers: new Headers(init.headers ?? {}),
+    body: JSON.parse(String(init.body)),
+    method: init.method,
+  };
+  const current = delivery;
+  current.requests.push(request);
+  if (current.mode === "refused") {
+    return new Response(JSON.stringify({ statusCode: 403, name: "validation_error", message: "The domain is not verified" }), {
+      status: 403,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  if (current.mode === "throws") throw new TypeError("fetch failed");
+  return new Response(JSON.stringify({ id: "message_test" }), { status: 200, headers: { "content-type": "application/json" } });
+};
+
 function harness({ termsVersion = "1", abuse = "", mail = "ok", database = true } = {}) {
-  const sent = [];
+  delivery = { mode: mail === "ok" ? "ok" : mail, requests: [] };
   const env = {
     SESSION_KEY,
     IP_HASH_KEY,
@@ -38,20 +66,12 @@ function harness({ termsVersion = "1", abuse = "", mail = "ok", database = true 
     MAIL_FROM: "no-reply@demo.example",
     ...(abuse ? { ABUSE_EMAIL: abuse } : {}),
     ...(database ? { DB: d1({ schema: SCHEMA }) } : {}),
+    // A key of the shape Resend issues, so a test can look for it in everything
+    // the deployment writes and prove it is in no page, no row and no mail body.
+    ...(mail === "none" ? {} : { RESEND_API_KEY: RESEND_KEY }),
   };
-  if (mail === "none") {
-    // No EMAIL binding at all: the platform's mail interface is the only transport.
-  } else if (mail === "throws") {
-    env.EMAIL = {
-      send: async (message) => {
-        sent.push(message);
-        throw new Error("the platform refused the message");
-      },
-    };
-  } else {
-    env.EMAIL = { send: async (message) => sent.push(message) };
-  }
-  return { env, sent, db: env.DB, now: T0 };
+  if (mail === "no-sender") delete env.MAIL_FROM;
+  return { env, sent: delivery.requests, db: env.DB, now: T0 };
 }
 
 function call(env, pathname, { method = "GET", body = null, address = ADDRESS, cookie = null } = {}, now = T0) {
@@ -66,7 +86,7 @@ function call(env, pathname, { method = "GET", body = null, address = ADDRESS, c
 const form = (fields) => new URLSearchParams(fields).toString();
 
 function linkFrom(message) {
-  const match = /https:\/\/demo\.example\/signin\/([A-Za-z0-9_-]+)/.exec(message.text);
+  const match = /https:\/\/demo\.example\/signin\/([A-Za-z0-9_-]+)/.exec(message.body.text);
   assert.ok(match, "the mail carries a sign-in link");
   return match[1];
 }
@@ -92,8 +112,14 @@ test("one mail, one link, one use, then a cookie and the terms", async () => {
   assert.equal(asked.status, 200);
   assert.match(await asked.text(), /person@example\.com/);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].to, "person@example.com");
-  assert.equal(sent[0].from, "no-reply@demo.example");
+  // Addressed as Resend's own API takes it, from the sender the deployment was
+  // given, with the key in the header and nowhere in the message.
+  assert.equal(sent[0].method, "POST");
+  assert.equal(sent[0].url, mailer.ENDPOINT);
+  assert.equal(sent[0].headers.get("authorization"), `Bearer ${RESEND_KEY}`);
+  assert.equal(sent[0].body.from, "no-reply@demo.example");
+  assert.deepEqual(sent[0].body.to, ["person@example.com"]);
+  assert.equal(JSON.stringify(sent[0].body).includes(RESEND_KEY), false, "the key is not in the message");
 
   const token = linkFrom(sent[0]);
   // The token is in the mail and nowhere else: a copy of the database cannot be
@@ -162,27 +188,41 @@ test("a deployed address never receives a second account for the same mailbox", 
 });
 
 test("no mail transport means no link, no account and a refusal that says so", async () => {
-  const { env, db } = harness({ mail: "none" });
-  const answered = await call(env, "/signin", { method: "POST", body: form({ email: "person@example.com" }) });
-  assert.equal(answered.status, 503);
-  const body = await answered.text();
-  assert.match(body, /sign-in mail is not configured/i);
-  assert.match(body, /data-reason="mail_not_configured"/);
-  assert.equal((await rows(db, "SELECT account_id FROM accounts")).length, 0, "nothing was stored");
-  assert.equal((await rows(db, "SELECT token_hash FROM sign_in_links")).length, 0, "no live link exists");
+  for (const mail of ["none", "no-sender"]) {
+    const { env, sent, db } = harness({ mail });
+    const answered = await call(env, "/signin", { method: "POST", body: form({ email: "person@example.com" }) });
+    assert.equal(answered.status, 503, mail);
+    const body = await answered.text();
+    assert.match(body, /sign-in mail is not configured/i);
+    assert.match(body, /data-reason="mail_not_configured"/);
+    // Which half is missing is named where an operator looks for it, so "not
+    // configured" is not a dead end.
+    assert.match(mailer.state(env).missing, new RegExp(mail === "none" ? "RESEND_API_KEY" : "MAIL_FROM"));
+    assert.equal(sent.length, 0, "nothing was sent");
+    assert.equal((await rows(db, "SELECT account_id FROM accounts")).length, 0, "nothing was stored");
+    assert.equal((await rows(db, "SELECT token_hash FROM sign_in_links")).length, 0, "no live link exists");
+  }
 });
 
-test("a mail the platform refuses withdraws the link it cannot deliver", async () => {
-  const { env, sent, db } = harness({ mail: "throws" });
-  const answered = await call(env, "/signin", { method: "POST", body: form({ email: "person@example.com" }) });
-  assert.equal(answered.status, 502);
-  assert.match(await answered.text(), /data-reason="mail_failed"/);
-  assert.equal((await rows(db, "SELECT token_hash FROM sign_in_links")).length, 1);
-  const token = linkFrom(sent[0]);
-  const spent = await call(env, `/signin/${token}`, { method: "POST" });
-  assert.equal(spent.status, 410);
-  assert.match(await spent.text(), /data-reason="link_revoked"/);
-});
+// Both ways a send can fail: Resend answers with a refusal (an unverified
+// domain, a bad key) and the request itself fails. Neither may leave a live link
+// behind for a mail that was never delivered.
+for (const [mode, what] of [
+  ["refused", "Resend answers 403"],
+  ["throws", "the request itself fails"],
+]) {
+  test(`a mail that ${what} withdraws the link it cannot deliver`, async () => {
+    const { env, sent, db } = harness({ mail: mode });
+    const answered = await call(env, "/signin", { method: "POST", body: form({ email: "person@example.com" }) });
+    assert.equal(answered.status, 502);
+    assert.match(await answered.text(), /data-reason="mail_failed"/);
+    assert.equal((await rows(db, "SELECT token_hash FROM sign_in_links")).length, 1);
+    const token = linkFrom(sent[0]);
+    const spent = await call(env, `/signin/${token}`, { method: "POST" });
+    assert.equal(spent.status, 410);
+    assert.match(await spent.text(), /data-reason="link_revoked"/);
+  });
+}
 
 test("the answer for an address with an account is the answer for one without", async () => {
   const { env, sent } = harness();

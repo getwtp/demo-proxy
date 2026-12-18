@@ -59,24 +59,28 @@ TERMS_VERSION = "1"
 # to. Set it to render the one sentence that names where a report goes.
 # ABUSE_EMAIL = "abuse@example.com"
 
-# The sender sign-in mail comes from. Mail needs an `EMAIL` send_email binding as
-# well (see "Accounts" in the README) and both are an operator's to create: with
-# either missing, `POST /signin` answers 503 `mail_not_configured` and stores
-# nothing, which is the difference between a missing transport and a stub that
-# says it sent something.
-# MAIL_FROM = "Wayfarer <no-reply@example.com>"
-
-# The account database (accounts-and-quotas.md §2). Commented because the id is
-# the one `wrangler d1 create wayfarer-accounts` prints, and a committed id that
-# names no database makes every deploy fail. With this binding absent the account
-# routes answer 503 `accounts_not_configured` rather than keeping accounts in an
-# isolate's memory, and `/api/info` reports it.
+# Sign-in mail goes out through Resend, and neither half of that is in this file:
+# the key is the secret `RESEND_API_KEY`, and the sender — a From address on the
+# domain verified in Resend, which is the operator's choice and not a default this
+# repository should invent — is set the same way:
 #
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "wayfarer-accounts"
-# database_id = "<from: npx wrangler d1 create wayfarer-accounts>"
-# migrations_dir = "migrations"
+#   wrangler secret put RESEND_API_KEY   # the key for the verified domain
+#   wrangler secret put MAIL_FROM        # e.g. a no-reply address on that domain
+#
+# With either missing, `POST /signin` answers 503 `mail_not_configured` and stores
+# nothing, which is the difference between a missing transport and a stub that
+# says it sent something. `/api/info` reports `accounts.mail`, `accounts.mailTransport`
+# and which half is missing. Resend's own delivery status is the answer to "did it
+# arrive", not this Worker's log: see README, "Mail is not a stub".
+
+# The account database (accounts-and-quotas.md §2): `wayfarer-accounts`, created
+# with `npx wrangler d1 create wayfarer-accounts` (region ENAM) and migrated with
+# `npx wrangler d1 migrations apply wayfarer-accounts --remote`.
+[[d1_databases]]
+binding = "DB"
+database_name = "wayfarer-accounts"
+database_id = "d88d0a8f-97d8-4330-8ae9-03aa434547cf"
+migrations_dir = "migrations"
 
 # Ports the relay will dial. A browser needs 443 and 80; nothing else is
 # widened by default, because every open port is a thing a stranger can reach

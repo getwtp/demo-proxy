@@ -502,7 +502,7 @@ quote was checked there.
 | `worker/accounts.js` | The account store: the SQL, the single-use claim, the rate windows. One account per mailbox. |
 | `worker/signin.js` | The four routes: request a link, confirm and spend it, accept the terms, sign out. |
 | `worker/session.js` | The `wf_account` cookie: signed, and nothing else — every route re-reads the row. |
-| `worker/mail.js` | The one mail transport: the platform's `send_email` binding, and a refusal when it is absent. |
+| `worker/mail.js` | The one mail transport: one HTTPS request to Resend, and a refusal when its key or sender is absent. |
 | `worker/terms.js`, `worker/pages.js` | The terms document with its version, and the pages that render what the deployment is configured with. |
 | `migrations/0001_accounts.sql` | The three tables. Applied with `wrangler d1 migrations apply`. |
 | `test/accounts.test.mjs` | The store on a real SQLite: single use, revocation on issue, expiry, retention, counters. |
@@ -604,14 +604,16 @@ previous one**, because two live links is a replay window.
 npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts SET suspended_at = unixepoch() * 1000 WHERE email = 'someone@example.com'"
 ```
 
-**Bindings.** Named here, values not: `DB` (D1, `migrations_dir = "migrations"`), `EMAIL` (a
-`send_email` binding), and the secrets `TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`. Vars:
-`TICKET_KID`, `TICKET_CLASS`, `TERMS_VERSION`, `MAIL_FROM`, and `ABUSE_EMAIL` — which is **unset on
-purpose**: it is the operator's address to choose, and the pages render nothing at all rather than a
-placeholder a complaint could be sent to. With `DB` absent the account routes answer 503
-`accounts_not_configured`; with `EMAIL` or `MAIL_FROM` absent, `POST /signin` answers 503
-`mail_not_configured` and stores nothing. `/api/info` reports `accounts.configured`, `accounts.missing`,
-`accounts.mail` and `accounts.termsVersion`.
+**Bindings.** Named here, values not: `DB` (D1, `migrations_dir = "migrations"`), and the secrets
+`TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`, `RESEND_API_KEY`, `MAIL_FROM` and `ABUSE_EMAIL`. Vars:
+`TICKET_KID`, `TICKET_CLASS`, `TERMS_VERSION`. The last three secrets are **deployment values, not code**
+and are set with `wrangler secret put` (they name a mailbox and a key, and neither belongs in this
+repository); `ABUSE_EMAIL` is **unset on purpose**: it is the operator's address to choose, and the pages
+render nothing at all rather than a placeholder a complaint could be sent to. With `DB` absent the
+account routes answer 503 `accounts_not_configured`; with `RESEND_API_KEY` or `MAIL_FROM` absent,
+`POST /signin` answers 503 `mail_not_configured` and stores nothing. `/api/info` reports
+`accounts.configured`, `accounts.missing`, `accounts.mail`, `accounts.mailTransport`,
+`accounts.mailMissing` and `accounts.termsVersion`.
 
 Applying the schema and running the gates:
 
@@ -622,11 +624,21 @@ node --test test/accounts.test.mjs test/signin.test.mjs test/ticket.test.mjs   #
 node test/accounts-workerd.mjs                     # the D1 path, over HTTP, under workerd
 ```
 
-**Mail is not a stub.** The only transport is the platform's `send_email` binding; there is no API key
-in this repository and no code path that claims to have sent a message it did not. Cloudflare Email
-Sending's free tier delivers only to destinations verified in the account's Email Routing, so an
-arbitrary mailbox needs Workers Paid on that zone or a provider key — that choice is the operator's,
-and until it is made `POST /signin` refuses rather than half-working.
+**Mail is not a stub.** The only transport is Resend, one `POST https://api.resend.com/emails` carrying
+the link, with the key in the `Authorization` header — there is no API key in this repository and no
+code path that claims to have sent a message it did not. The domain the sender is on has to be verified
+in Resend first; the Worker cannot tell you whether it is, and a send from an unverified domain is
+refused by the API (a 403 that reaches the visitor as `mail_failed`, with the link withdrawn). Check
+before you deploy, with the same key the deployment holds:
+
+```sh
+curl -s -H "Authorization: Bearer $RESEND_API_KEY" https://api.resend.com/domains
+```
+
+And **"did it arrive" is Resend's answer, not this Worker's**: a 200 from the API means it was accepted
+for delivery. `curl -s -H "Authorization: Bearer $RESEND_API_KEY" https://api.resend.com/emails/<id>`
+is where the delivery status of one message lives — the Worker does not store the id, so the id comes
+from Resend's dashboard or its events list.
 
 ### `POST /ticket`: the account ticket the relay verifies
 

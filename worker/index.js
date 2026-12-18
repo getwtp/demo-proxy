@@ -106,13 +106,14 @@ export default {
           // would go looking at the relay.
           ticket: { configured: config(env).secret !== "", ttlSeconds: TTL_SECONDS },
           // Whether a person can actually sign in here: the database, the
-          // secrets it needs and the mail binding. A deployment that answers 503
+          // secrets it needs and the mail transport. A deployment that answers 503
           // on /signin says which half is missing here rather than looking like a
           // broken page.
           accounts: {
             configured: accountState(env).ready,
             missing: accountState(env).missing ?? null,
             mail: mailState(env).configured,
+            mailTransport: mailState(env).transport,
             mailMissing: mailState(env).missing,
             termsVersion: termsVersion(env),
           },
