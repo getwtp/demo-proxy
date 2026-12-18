@@ -275,6 +275,23 @@ node scripts/verify-deploy.mjs --url https://demo.vaultless.dev --sha 0000000000
 # verify-deploy: ... is not the build this job made, after 6 attempt(s).
 ```
 
+### The relay's policy card is the authority
+
+The demo is two deployments: this Worker, and the relay it carries. `wrangler.toml` pins the Worker's
+own `ALLOWED_HOSTS`, but the relay's policy is the relay's, and the relay publishes it as a card
+generated from the values its own binary enforces — [the live
+card](https://policy.oliverbigbee.hackclub.app/policy) is that page. **The card is the authority, not
+our config.** The deploy job reads it before anything is published (`node scripts/policy-gate.mjs`,
+also `npm run verify:policy`) and stops the deploy unless the card itself says `hosts.policy:
+"allowlist"`, `hosts.source: "configured"`, a non-empty list of exact host names in `hosts.allow`,
+`logging.destinations` `"on"`, and a `limits.session_byte_limit` published with a value and a source —
+a number of bytes or an explicit `"off"`, never `"unset"`. An unreachable card is a failure, not a
+skip: a policy you cannot read is a policy you cannot claim. The rule behind the check is that a flag
+which changes policy is enforced or refused by version, never accepted and ignored — the reference
+relay at tag `v1.2.0` parses `[port]`, `--allow-private` and `--ports=` and silently ignores
+`--allow-hosts`, so a config naming a policy the running binary cannot enforce has to fail the deploy
+rather than start the service. A mismatch is not a warning next to a green build; it is a red job.
+
 ### What the workflow guarantees
 
 - **Fail closed on the bytes.** `build.mjs` refuses an asset whose SHA-256 or version is not the one in
@@ -285,6 +302,9 @@ node scripts/verify-deploy.mjs --url https://demo.vaultless.dev --sha 0000000000
 - **Fail closed on provenance.** A checkout with uncommitted changes fails before the upload
   ("the tree this job deploys is the commit it names"), and a deployment whose `/version` or `/sw.js`
   disagrees with the build fails after it.
+- **Fail closed on the relay's own policy.** Before the upload, the relay's published policy card is
+  read and must say `hosts.policy: "allowlist"` with `hosts.source: "configured"`. A card that says
+  otherwise, a card that cannot be parsed and a card that cannot be reached all stop the deploy.
 - **Never deploy without credentials.** If `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are
   absent, the job builds, verifies, writes "deploy skipped: no credentials" into the run summary and
   ends green. It never falls back to `wrangler login`, a local profile, or an unauthenticated guess.
@@ -295,12 +315,14 @@ The manual equivalent, for a person with the token in their shell:
 
 ```sh
 npm install
+node scripts/policy-gate.mjs
 CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run deploy
 node scripts/verify-deploy.mjs --url https://demo.vaultless.dev
 ```
 
-The second line is not optional politically: it is the only step that proves the bytes on the live site
-are the bytes you just built.
+The policy read is first because it is a preflight, not an autopsy: a relay whose card does not say
+what this demo claims is not made good by a deployment that serves pages. The last line is not optional
+politically: it is the only step that proves the bytes on the live site are the bytes you just built.
 
 The demo apps the coverage page lists are not hosted here: both are real and merged, and both run
 locally from their own repositories, because neither can live on the Worker's path.
