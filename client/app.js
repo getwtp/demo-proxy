@@ -856,6 +856,11 @@ async function startWorker() {
     // `/swx` clients; it is not this one.
     const script = new URL("/sw.js", location.href);
     script.searchParams.set("shell", location.pathname);
+    // The ABI breadcrumbs are a debug instrument, so they are asked for in this
+    // page's own URL and carried into the registration; a visitor never has one.
+    if (new URL(location.href).searchParams.get("crumbs") === "1") {
+      script.searchParams.set("crumbs", "1");
+    }
     await navigator.serviceWorker.register(script, { scope: "/", updateViaCache: "none" });
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {

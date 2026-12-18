@@ -9,10 +9,99 @@ const WASM = "/wasm/wtp.wasm";
 const SCRATCH = 1 << 20;
 const WOULD_BLOCK = -11;
 
+// --- breadcrumbs -------------------------------------------------------------
+//
+// A worker whose thread has stopped cannot be paused and cannot be evaluated, so
+// the only way to name the call that never returned is to have written it down
+// before it was entered. With `crumbs` on, every wasm ABI call records its entry
+// and its exit in a small ring, and — for everything but the pump loop's own
+// repeated call — posts the entry to the page the moment it is entered.
+//
+// The post is synchronous and to a client captured while the thread was still
+// alive: `clients.matchAll()` is a promise, and a microtask cannot run on a
+// thread that is blocked, so a flush built on it would never leave.
+//
+// Off by default and off at no cost: without the option the ABI is bound
+// directly and no ring, timer, wrapper or message exists.
+
+const HOT = new Set(["waf_take_output"]);
+
+export const crumbs = { ring: new Array(64).fill(null), at: 0, seq: 0, inside: null, since: 0, clients: [] };
+
+function note(entry) {
+  crumbs.seq += 1;
+  crumbs.ring[crumbs.at] = { seq: crumbs.seq, ...entry, at: Date.now() };
+  crumbs.at = (crumbs.at + 1) % crumbs.ring.length;
+}
+
+function post(message) {
+  for (const client of crumbs.clients) {
+    try {
+      client.postMessage(message);
+    } catch {}
+  }
+}
+
+/**
+ * The ABI with a breadcrumb before and after each call.
+ *
+ * A plain object rather than a `Proxy`: a wasm module's exports are read-only,
+ * non-configurable data properties, and a proxy that answers a `get` with
+ * anything but the property's own value throws. Everything that is not an ABI
+ * call — `memory` above all — is carried over by reference.
+ */
+function crumbed(core) {
+  const wrapped = {};
+  for (const key of Object.keys(core)) {
+    const value = core[key];
+    if (typeof value !== "function" || !/^(waf|rwa|wts)_/.test(key)) {
+      wrapped[key] = value;
+      continue;
+    }
+    wrapped[key] = (...args) => {
+      crumbs.inside = key;
+      crumbs.since = Date.now();
+      note({ enter: key });
+      if (!HOT.has(key)) post({ type: "crumbs", enter: key, seq: crumbs.seq });
+      try {
+        return value.apply(core, args);
+      } finally {
+        crumbs.inside = null;
+        note({ exit: key, ms: Date.now() - crumbs.since });
+      }
+    };
+  }
+  return wrapped;
+}
+
+/** Keeps the client list fresh and posts the whole ring, once a second. */
+function startCrumbs(scope) {
+  if (!scope?.clients || globalThis.__crumbsPosted) return;
+  globalThis.__crumbsPosted = true;
+  setInterval(() => {
+    scope.clients
+      .matchAll({ includeUncontrolled: true, type: "window" })
+      .then((clients) => {
+        crumbs.clients = clients;
+        for (const client of clients) {
+          client.postMessage({
+            type: "crumbs",
+            inside: crumbs.inside,
+            sinceMs: crumbs.inside ? Date.now() - crumbs.since : 0,
+            seq: crumbs.seq,
+            ring: crumbs.ring.filter(Boolean).slice(-64),
+          });
+        }
+      })
+      .catch(() => {});
+  }, 1000);
+}
+
 export class RelaySession {
-  constructor(relayUrl, wasmUrl = WASM) {
+  constructor(relayUrl, options = {}) {
     this.relayUrl = relayUrl;
-    this.wasmUrl = wasmUrl;
+    this.wasmUrl = options.wasmUrl ?? WASM;
+    this.crumbed = options.crumbs === true;
     this.connecting = null;
     this.closed = false;
     this.error = null;
@@ -36,8 +125,9 @@ export class RelaySession {
     if (!response.ok) throw new Error(`the relay engine (${this.wasmUrl}) answered ${response.status}`);
     const bytes = await response.arrayBuffer();
     const { instance } = await WebAssembly.instantiate(bytes, {});
-    const core = instance.exports;
+    const core = this.crumbed ? crumbed(instance.exports) : instance.exports;
     this.core = core;
+    if (this.crumbed) startCrumbs(typeof self === "undefined" ? null : self);
     this.mem = () => new Uint8Array(core.memory.buffer);
     this.in = core.waf_alloc(SCRATCH);
     this.out = core.waf_alloc(SCRATCH);
