@@ -48,6 +48,83 @@ export function resolveRelay({ argv = [], env = {}, toml = "" } = {}) {
   return value;
 }
 
+/**
+ * The deployment's own `[vars]`, read the way TOML reads them.
+ *
+ * A bare key belongs to the table header above it, so this stops at the next
+ * `[table]` or `[[table]]` line. That is not pedantry: a var written below
+ * `[[d1_databases]]` is not a var, it is a key the platform drops, and the Worker
+ * runs without it while the file looks like it sets one. That is exactly how #38
+ * published a deployment with `ALLOWED_HOSTS` empty — an unpinned proxy — and it
+ * is invisible in `/version`, because the stamp is the bundle, not the vars.
+ */
+export function varsFromToml(toml, section = "vars") {
+  const vars = {};
+  let inside = false;
+  for (const line of String(toml ?? "").split(/\r?\n/)) {
+    const header = line.match(/^\s*\[\[?\s*(.+?)\s*\]\]?\s*(?:#.*)?$/);
+    if (header) {
+      inside = header[1].trim() === section;
+      continue;
+    }
+    if (!inside) continue;
+    const entry = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"/);
+    if (entry) vars[entry[1]] = entry[2];
+  }
+  return vars;
+}
+
+/** Vars a deployment is wrong without. `ALLOWED_HOSTS` may be empty on purpose
+ * (the preview environment), so the question is whether the key is in `[vars]`,
+ * not what it holds. */
+export const REQUIRED_VARS = ["RELAY_URL", "ALLOWED_PORTS", "ALLOWED_HOSTS", "MAX_STREAMS", "MAX_CONNECTS"];
+
+/** Which of them this file's `[vars]` does not have. Empty means all present. */
+export function missingVars(vars) {
+  return REQUIRED_VARS.filter((name) => !Object.hasOwn(vars ?? {}, name));
+}
+
+const list = (value) => String(value ?? "").split(",").map((part) => part.trim()).filter(Boolean);
+
+/**
+ * What a deployment's own `/api/info` must say about what it dials, given the
+ * `[vars]` this checkout means it to have. One sentence per disagreement.
+ *
+ * `/version` cannot answer this: the stamp is the bundle, and the vars live
+ * beside it. A deployment whose allowlist moved into the wrong TOML table serves
+ * a perfect bundle and dials anything — so this reads the posture the Worker
+ * publishes and holds it to the file.
+ */
+export function postureProblems(vars, info) {
+  const policy = info?.policy;
+  if (!policy || typeof policy !== "object") {
+    return ["GET /api/info published no policy block, so this deployment says nothing about what it dials"];
+  }
+  const problems = [];
+  const expectedHosts = list(vars.ALLOWED_HOSTS).map((host) => host.toLowerCase());
+  const liveHosts = (Array.isArray(policy.hosts) ? policy.hosts : []).map((host) => String(host).toLowerCase());
+  if (liveHosts.join(",") !== expectedHosts.join(",")) {
+    problems.push(
+      `the live Worker pins ${liveHosts.length} host(s) (${liveHosts.join(", ") || "none"}), this checkout's [vars] says ${expectedHosts.length} (${expectedHosts.join(", ") || "none"})`,
+    );
+  }
+  const expectedPorts = list(vars.ALLOWED_PORTS).map(Number).filter((port) => Number.isInteger(port));
+  const livePorts = (Array.isArray(policy.ports) ? policy.ports : []).map(Number);
+  if (livePorts.join(",") !== expectedPorts.join(",")) {
+    problems.push(`the live Worker dials ports ${livePorts.join(",") || "none"}, this checkout's [vars] says ${expectedPorts.join(",") || "none"}`);
+  }
+  const expectedPrivate = String(vars.ALLOW_PRIVATE_HOSTS ?? "") === "1";
+  if (policy.allowsPrivateHosts !== expectedPrivate) {
+    problems.push(
+      `the live Worker says allowsPrivateHosts=${policy.allowsPrivateHosts} and this checkout's [vars] means ${expectedPrivate}`,
+    );
+  }
+  if (vars.MAX_CONNECTS !== undefined && Number(policy.maxConnects) !== Number(vars.MAX_CONNECTS)) {
+    problems.push(`the live Worker allows ${policy.maxConnects} CONNECTs per session, this checkout's [vars] says ${vars.MAX_CONNECTS}`);
+  }
+  return problems;
+}
+
 /** The same endpoint, comparable: no trailing slash, http(s) folded to ws(s). */
 export function sameRelay(a, b) {
   const normalize = (value) => {

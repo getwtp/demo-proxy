@@ -13,12 +13,15 @@
 // address) and a build from a tree with uncommitted changes (whose sha does not
 // name its bytes).
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { missingVars, varsFromToml } from "./deploy-config.mjs";
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STAMP = path.join(ROOT, "worker", "build-stamp.js");
+const TOML = path.join(ROOT, "wrangler.toml");
 
 const { BUILD } = await import(pathToFileURL(STAMP).href).then(
   (module) => module,
@@ -45,8 +48,23 @@ if (BUILD.dirty === true) {
   process.exit(1);
 }
 
+// The vars this deployment will actually have — not the file's key count, but the
+// keys TOML puts in `[vars]`. A key below a table header is dropped at deploy
+// time and the Worker runs without it, so this refuses here, before publishing,
+// rather than after /api/info reports an unpinned proxy.
+const vars = varsFromToml(readFileSync(TOML, "utf8"));
+const missing = missingVars(vars);
+if (missing.length > 0) {
+  console.error(`deploy-stamp: wrangler.toml [vars] is missing ${missing.join(", ")}.`);
+  console.error("  A var written below a [table] or [[table]] header belongs to that table and is");
+  console.error("  dropped at deploy time, so this deployment would run without it. Move it above");
+  console.error("  the table, or into [vars].");
+  process.exit(1);
+}
+
 console.log(`commit  ${BUILD.sha}`);
 console.log(`relay   ${BUILD.relay}`);
+console.log(`vars    ${Object.keys(vars).join(", ")}`);
 console.log(`built   ${BUILD.builtAt} from a clean tree`);
 
 if (process.env.GITHUB_OUTPUT) {
@@ -65,6 +83,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       "|---|---|",
       `| commit | \`${BUILD.sha}\` |`,
       `| relay baked into the bundle | \`${BUILD.relay}\` |`,
+      `| [vars] the Worker will have | ${Object.keys(vars).map((name) => `\`${name}\``).join(", ")} |`,
       `| built at | ${BUILD.builtAt} |`,
       "",
       "The deployed Worker answers this on `/version`. The job reads it back from the live",

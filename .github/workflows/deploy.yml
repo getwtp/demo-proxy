@@ -143,7 +143,10 @@ jobs:
         if: steps.credentials.outputs.present == 'true'
         env:
           URL: ${{ steps.deploy.outputs.url || steps.preview.outputs.url }}
-        run: node scripts/verify-deploy.mjs --url "$URL"
+          # A pull request publishes `demo-proxy-preview`, whose [vars] are its
+          # own: it is held to those, not to production's allowlist.
+          ENVIRONMENT: ${{ steps.preview.outputs.url && 'preview' || '' }}
+        run: node scripts/verify-deploy.mjs --url "$URL" ${ENVIRONMENT:+--env "$ENVIRONMENT"}
 
       - name: post the preview URL on the pull request
         if: steps.credentials.outputs.present == 'true' && github.event_name == 'pull_request'

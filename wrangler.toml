@@ -73,15 +73,6 @@ TERMS_VERSION = "1"
 # and which half is missing. Resend's own delivery status is the answer to "did it
 # arrive", not this Worker's log: see README, "Mail is not a stub".
 
-# The account database (accounts-and-quotas.md §2): `wayfarer-accounts`, created
-# with `npx wrangler d1 create wayfarer-accounts` (region ENAM) and migrated with
-# `npx wrangler d1 migrations apply wayfarer-accounts --remote`.
-[[d1_databases]]
-binding = "DB"
-database_name = "wayfarer-accounts"
-database_id = "d88d0a8f-97d8-4330-8ae9-03aa434547cf"
-migrations_dir = "migrations"
-
 # Ports the relay will dial. A browser needs 443 and 80; nothing else is
 # widened by default, because every open port is a thing a stranger can reach
 # through our address.
@@ -105,6 +96,22 @@ MAX_CONNECTS = "256"
 # dial loopback and private addresses, and only the browser gate's loopback
 # fixtures set it (the generated config `test/gate.mjs` writes for its run). A deployed Worker
 # with it set is a way into its operator's network; `/api/info` reports it.
+
+# The account database (accounts-and-quotas.md §2): `wayfarer-accounts`, created
+# with `npx wrangler d1 create wayfarer-accounts` (region ENAM) and migrated with
+# `npx wrangler d1 migrations apply wayfarer-accounts --remote`.
+#
+# After every bare key, and that is the whole point of its position: in TOML a
+# key written below a table header belongs to that table, so a var placed after
+# `[[d1_databases]]` is not a [vars] entry at all — it is silently dropped and the
+# deployment runs without it. This block sat above ALLOWED_HOSTS until #38
+# published a Worker with no host allowlist; `scripts/deploy-stamp.mjs` now
+# refuses a deploy whose [vars] is missing a var it needs.
+[[d1_databases]]
+binding = "DB"
+database_name = "wayfarer-accounts"
+database_id = "d88d0a8f-97d8-4330-8ae9-03aa434547cf"
+migrations_dir = "migrations"
 
 # The preview environment `wrangler deploy --env preview` publishes on a pull
 # request. It is the same Worker under a different name, so a pull request can

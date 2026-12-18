@@ -22,13 +22,15 @@
 // this checkout wrote; `--sha` and `--relay` override it, which is how the
 // negative case is proven (`npm run verify:deploy -- --sha <wrong>`).
 
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { sameRelay } from "./deploy-config.mjs";
+import { postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STAMP = path.join(ROOT, "worker", "build-stamp.js");
+const TOML = path.join(ROOT, "wrangler.toml");
 
 // Nothing here calls `process.exit()`: on Windows a process that exits while a
 // stdio pipe is still flushing aborts with 0xC0000409, which reads as a crash
@@ -42,7 +44,7 @@ class Stop extends Error {
 
 function usage(message) {
   console.error(`verify-deploy: ${message}`);
-  console.error("usage: node scripts/verify-deploy.mjs --url <url> [--sha <sha>] [--relay <relay>] [--attempts N] [--wait MS]");
+  console.error("usage: node scripts/verify-deploy.mjs --url <url> [--sha <sha>] [--relay <relay>] [--env <name>] [--attempts N] [--wait MS]");
   throw new Stop(2);
 }
 
@@ -65,7 +67,7 @@ async function get(target) {
  * One attempt. Returns the disagreements, each already a sentence a person can
  * act on; an empty list means the live site is the build.
  */
-async function inspect(origin, expectSha, expectRelay) {
+async function inspect(origin, expectSha, expectRelay, expectVars) {
   const problems = [];
 
   let stamp;
@@ -106,6 +108,20 @@ async function inspect(origin, expectSha, expectRelay) {
     problems.push(`GET /sw.js failed: ${error?.message ?? error}`);
   }
 
+  // The posture it actually enforces, against the [vars] this checkout means it
+  // to have. A var that landed in the wrong TOML table is absent at runtime and
+  // says nothing in `/version`; this is the read that names it.
+  try {
+    const answer = await get(`${origin}/api/info`);
+    if (answer.status !== 200) {
+      problems.push(`GET /api/info answered ${answer.status}, so this deployment does not publish its policy`);
+    } else {
+      problems.push(...postureProblems(expectVars, JSON.parse(answer.body)));
+    }
+  } catch (error) {
+    problems.push(`GET /api/info failed: ${error?.message ?? error}`);
+  }
+
   return problems;
 }
 
@@ -125,6 +141,13 @@ async function main() {
   );
   const expectSha = arg("sha", built?.sha ?? "");
   const expectRelay = arg("relay", built?.relay ?? "");
+  // Which environment's `[vars]` the deployed posture is held to: the preview
+  // environment publishes its own, and holding it to production's would fail a
+  // deploy that is right by its own configuration.
+  const environment = arg("env", "");
+  const section = environment === "" ? "vars" : `env.${environment}.vars`;
+  const expectVars = varsFromToml(readFileSync(TOML, "utf8"), section);
+  if (Object.keys(expectVars).length === 0) usage(`wrangler.toml has no [${section}], so there is nothing to hold the deployment to`);
   const attempts = Math.max(1, Number(arg("attempts", "6")) || 1);
   const waitMs = Math.max(0, Number(arg("wait", "3000")) || 0);
 
@@ -141,11 +164,11 @@ async function main() {
   const started = Date.now();
   let problems = ["the first attempt did not run"];
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    problems = await inspect(origin, expectSha, expectRelay);
+    problems = await inspect(origin, expectSha, expectRelay, expectVars);
     if (problems.length === 0) {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       console.log(`live  ${origin} is build ${expectSha}`);
-      console.log(`      relay ${expectRelay}, /version and /sw.js agree, tree clean`);
+      console.log(`      relay ${expectRelay}, /version, /sw.js and /api/info agree, tree clean`);
       console.log(`      matched on attempt ${attempt} of ${attempts} in ${seconds} s`);
       return 0;
     }
