@@ -249,18 +249,24 @@ async function main() {
   fixtures = await startFixtures();
   console.log(`fixtures started @${((Date.now() - started) / 1000).toFixed(1)}s`);
 
-  // A plain TCP listener for the raw console: it speaks first and echoes what it
-  // is sent, so a byte the page displays cannot have come from an HTTP client
-  // this gate supplied — there is no HTTP client in this path.
-  const raw = createServer((socket) => {
-    socket.on("error", () => {});
-    socket.write("RAW-TCP-READY\r\n");
-    socket.on("data", (chunk) => socket.write(chunk));
-  });
-  await new Promise((resolve) => raw.listen(0, "127.0.0.1", resolve));
-  const rawPort = raw.address().port;
-  rawServers.push(raw);
-  fixtures.ports = [...fixtures.ports, rawPort];
+  // Plain TCP listeners for the raw console: each speaks first and echoes what
+  // it is sent, so a byte the page displays cannot have come from an HTTP
+  // client this gate supplied — there is no HTTP client in this path. Two of
+  // them, with greetings that differ, because the switch case has to be able to
+  // say which destination a line on the page came from.
+  const rawListener = async (greeting) => {
+    const listener = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write(`${greeting}\r\n`);
+      socket.on("data", (chunk) => socket.write(chunk));
+    });
+    await new Promise((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    rawServers.push(listener);
+    fixtures.ports = [...fixtures.ports, listener.address().port];
+    return listener.address().port;
+  };
+  const rawPort = await rawListener("RAW-TCP-READY");
+  const secondPort = await rawListener("SECOND-TCP-READY");
 
   if (!base) await startServer(fixtures.ports, Number(process.env.GATE_PORT) || (await freePort()));
   console.log(`wrangler dev answered @${((Date.now() - started) / 1000).toFixed(1)}s`);
@@ -601,8 +607,70 @@ async function main() {
       blocked.text.split("\n").slice(-1)[0],
     );
     await shot(blockedPage, "gate-08-tcp-refused");
+
+    // Switching destination with Connect, never Disconnect, is the path the
+    // landing page invites (SSH, then IRC). The console used to report the
+    // superseded session's ending into the new one: its drain was parked in
+    // `read` when the carrier closed, and that rejection wrote "the carrier
+    // closed" into the new destination's badge and log. Each connect now owns a
+    // generation, and a superseded one is dropped without a word — while an
+    // intended refusal from the current one still shows the relay's sentence.
+    const switchedPage = await openPage(
+      browser,
+      `${base}/tcp.html?target=127.0.0.1:${rawPort}&target=127.0.0.1:${secondPort}&target=127.0.0.1:9`,
+    );
+    const switchProbe = `({
+      state: document.getElementById('state').dataset.state,
+      where: document.getElementById('where').textContent,
+      text: document.getElementById('log').innerText,
+    })`;
+    const switchTo = (id) =>
+      switchedPage.evaluate(`(() => {
+        document.querySelector('#targets button[data-id="${id}"]').click();
+        document.getElementById('connect').click();
+      })()`);
+
+    await poll(switchedPage, `document.querySelectorAll('#targets button').length`, (n) => n >= 3, 20_000).catch(() => 0);
+    await switchTo("url");
+    const firstSession = await poll(switchedPage, switchProbe, (v) => /RAW-TCP-READY/.test(v.text), 30_000).catch((error) => ({ state: "timeout", where: "", text: error.message }));
+    check("the switch case opens its first destination", /RAW-TCP-READY/.test(firstSession.text), firstSession.state);
+
+    await switchTo("url-2");
+    await poll(switchedPage, switchProbe, (v) => /SECOND-TCP-READY/.test(v.text), 30_000).catch(() => null);
+    // The superseded drain rejects on the microtask after the close, so the
+    // badge is read once the new session has settled: reading it at first sight
+    // would pass this bug whenever the stray line landed one tick later, which
+    // is exactly what made it look intermittent.
+    await sleep(600);
+    const switched = await switchedPage.evaluate(switchProbe);
+    check(
+      "switching destination without Disconnect keeps the new one's badge",
+      switched.state === "open" && switched.where === `127.0.0.1:${secondPort}`,
+      `${switched.state} · ${switched.where}`,
+    );
+    check(
+      "no line from the superseded session reaches the new one",
+      !/RAW-TCP-READY/.test(switched.text) && !/carrier closed/i.test(switched.text),
+      switched.text.replace(/\s+/g, " ").slice(-160),
+    );
+
+    await switchTo("url-3");
+    await poll(switchedPage, switchProbe, (v) => v.state === "refused" || v.state === "failed", 30_000).catch(() => null);
+    await sleep(600);
+    const switchedRefusal = await switchedPage.evaluate(switchProbe);
+    check(
+      "a switch to a refused destination still shows the relay's own sentence",
+      switchedRefusal.state === "refused" &&
+        /the relay's policy refused this destination/.test(switchedRefusal.text) &&
+        /port 9/.test(switchedRefusal.text) &&
+        !/carrier closed/i.test(switchedRefusal.text),
+      `${switchedRefusal.state} · ${switchedRefusal.text.replace(/\s+/g, " ").slice(-140)}`,
+    );
+    await shot(switchedPage, "gate-09-tcp-switched");
+
     await consolePage.close();
     await blockedPage.close();
+    await switchedPage.close();
 
     const errors = page.consoleLines.filter((line) => /\[exception\]|Uncaught/i.test(line));
     check("no uncaught exceptions in the shell", errors.length === 0, errors.slice(0, 2).join(" | "));

@@ -76,10 +76,13 @@ can change shape between runs. What it asserts, all of it things a stranger woul
   the theme control;
 - a refused connection is a named `connect` surface, and an untrusted TLS chain is a named `tls`
   surface — never a white tab;
+- the raw-TCP console carries a destination's bytes, and switching destination with Connect instead of
+  Disconnect leaves the new destination's badge and log alone: the superseded session's ending is
+  dropped, while a switch to a port the relay refuses still shows the relay's own sentence;
 - no uncaught exception in the shell.
 
-**Recorded wall time.** 33 checks, green. On the development machine (Windows, Chrome headless) the
-run takes **18 s** with the `wrangler dev` boot included. In Actions the job
+**Recorded wall time.** 44 checks, green. On the development machine (Windows, Chrome headless) the
+run takes **14 s** with the `wrangler dev` boot included. In Actions the job
 has an 18-minute timeout and each run writes its own wall time into the job summary, so the number is
 read from the latest run rather than asserted here. The browser there is the runner image's own
 Google Chrome: installing Playwright's chromium with its apt dependencies took ten minutes on this
@@ -152,7 +155,7 @@ The distinction matters more than any adjective in this file.
 | Fact | Number | Where it comes from |
 |---|---|---|
 | Relay codec, policy and queue | 14/14 tests | `npm run test:wire`, 0.9 s |
-| The whole path in a browser, against local fixtures | **33/33 checks, 18 s** | `npm run test:gate`, this machine, 2026-12-17 (boot included) |
+| The whole path in a browser, against local fixtures | **44/44 checks, 14 s** | `npm run test:gate`, this machine, 2026-12-18 (boot included) |
 | The same path against seven real origins | 20/20 checks | `npm run test:sweep`, this machine, 2026-12-17; the list is `client/known-origins.json` |
 | Six outbound sockets per request | **6** | Cloudflare's documented Workers limit, not an estimate. The relay queues the seventh `CONNECT` for up to 15 s and then fails it as `DEST_TIMEOUT`; the browser gate proves the queue drains. |
 | Wasm this build ships | `wtp.wasm` 185 KiB, `wtls.wasm` 613 KiB, `rewriter.wasm` 41 KiB | `public/wasm/manifest.json` after a build; the digests are pinned in `wasm-pins.json` |

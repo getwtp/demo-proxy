@@ -52,6 +52,15 @@ let started = 0;
 let bytesIn = 0;
 let bytesOut = 0;
 
+// Every connect mints a generation, and a disconnect supersedes the current
+// one. Anything that resumes after an `await` — a read that rejects, a write
+// that was in flight — checks that its generation is still the current one
+// before it writes, because a session nobody is watching has no failure to
+// report: its rejection belongs to nothing on the page, and reporting it puts
+// the old destination's end into the new destination's badge and log.
+let generation = 0;
+const superseded = (mine) => mine !== generation;
+
 // --- rendering ---------------------------------------------------------------
 
 function append(kind, node) {
@@ -129,12 +138,13 @@ function stat() {
 
 // --- the stream --------------------------------------------------------------
 
-async function drain(active, id) {
+async function drain(active, id, mine) {
   for (;;) {
     let bytes;
     try {
       bytes = await active.read(id);
     } catch (error) {
+      if (superseded(mine)) return;
       const peer = active.peerError(id);
       if (peer) {
         const known = CODES[peer.code] ?? `the relay reset the stream with code 0x${peer.code.toString(16)}`;
@@ -144,6 +154,7 @@ async function drain(active, id) {
       }
       return;
     }
+    if (superseded(mine)) return;
     if (bytes.length === 0) {
       state("closed", "the destination closed its half of the stream");
       return;
@@ -156,6 +167,7 @@ async function drain(active, id) {
 
 async function connect(chosen) {
   if (session) await disconnect();
+  const mine = ++generation;
   target = chosen;
   ui.where.textContent = `${target.host}:${target.port}`;
   ui.log.replaceChildren();
@@ -172,18 +184,21 @@ async function connect(chosen) {
     await session.ready();
     stream = session.open(target.host, target.port);
   } catch (error) {
+    if (superseded(mine)) return;
     state("failed", String(error.message ?? error));
     session = null;
     return;
   }
+  if (superseded(mine)) return;
   state("open");
   ui.drop.disabled = false;
   ui.form.hidden = false;
   ui.input.focus();
-  await drain(session, stream);
+  await drain(session, stream, mine);
 }
 
 async function disconnect() {
+  generation += 1;
   if (session && stream) session.closeStream(stream);
   session?.close();
   session = null;
@@ -195,14 +210,17 @@ async function disconnect() {
 
 async function send(text) {
   if (!session || !stream) return;
+  const mine = generation;
   const bytes = new TextEncoder().encode(text);
   try {
     await session.write(stream, bytes);
   } catch (error) {
+    if (superseded(mine)) return;
     const peer = session.peerError(stream);
     state("failed", peer ? `${CODES[peer.code] ?? "the relay reset the stream"} — ${peer.reason}` : String(error.message ?? error));
     return;
   }
+  if (superseded(mine)) return;
   bytesOut += bytes.length;
   say("out", text.replace(/\r\n/g, "\n").trimEnd());
   stat();
@@ -231,6 +249,29 @@ async function start() {
     say("state", `could not read /tcp-targets.json: ${error.message ?? error}`);
     return;
   }
+  // `?target=host:port` names a destination that is not on the pinned list. The
+  // gate uses it against loopback fixtures; a reader can point it at anything
+  // the relay will dial. It is repeatable, because the gate switches between
+  // them on one page — the same path a reader takes when they pick a second
+  // destination and press Connect instead of Disconnect first. It is not an
+  // allowlist, and it never becomes one.
+  const named = params.getAll("target");
+  targets.unshift(
+    ...named.map((entry, index) => {
+      const at = entry.lastIndexOf(":");
+      const host = entry.slice(0, at);
+      const port = Number(entry.slice(at + 1));
+      return {
+        id: index === 0 ? "url" : `url-${index + 1}`,
+        label: named.length > 1 ? `${host}:${port}` : "From the address",
+        host,
+        port,
+        open: true,
+        what: "The destination this page was opened with, which is not one of the pinned ones. The relay still decides whether it dials: policy is the relay's, not this page's.",
+        send: "",
+      };
+    }),
+  );
   for (const entry of targets) {
     const button = document.createElement("button");
     button.type = "button";
@@ -239,22 +280,6 @@ async function start() {
     button.textContent = `${entry.label} · ${entry.host}:${entry.port}`;
     button.addEventListener("click", () => pick(entry));
     ui.targets.append(button);
-  }
-  // `?target=host:port` names a destination that is not on the pinned list. The
-  // gate uses it against a loopback fixture; a reader can point it at anything
-  // the relay will dial. It is not an allowlist, and it never becomes one.
-  const named = params.get("target");
-  if (named) {
-    const at = named.lastIndexOf(":");
-    targets.unshift({
-      id: "url",
-      label: "From the address",
-      host: named.slice(0, at),
-      port: Number(named.slice(at + 1)),
-      open: true,
-      what: "The destination this page was opened with, which is not one of the pinned ones. The relay still decides whether it dials: policy is the relay's, not this page's.",
-      send: "",
-    });
   }
   pick(targets[0]);
   state("idle");
