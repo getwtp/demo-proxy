@@ -114,14 +114,14 @@ jobs:
           echo "Preview: ${url:-see the wrangler log above}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: read the stamp back from the live site
-        # The check this whole file exists for. It compares the deployed Worker's
-        # own record of its build with the one this job just made, and the served
-        # /sw.js with it, and fails the job on any disagreement — including a
-        # deployment that answers nothing at all.
+        # PROOF ONLY, on this branch and no other: the expectation is the previous
+        # commit, so the live Worker — freshly built from this commit — disagrees
+        # and the job must fail. This is the stale-worker case the check exists
+        # for, run for real instead of argued about.
         if: steps.credentials.outputs.present == 'true'
         env:
           URL: ${{ steps.deploy.outputs.url || steps.preview.outputs.url }}
-        run: node scripts/verify-deploy.mjs --url "$URL"
+        run: node scripts/verify-deploy.mjs --url "$URL" --sha "$(git rev-parse HEAD~1)"
 
       - name: post the preview URL on the pull request
         if: steps.credentials.outputs.present == 'true' && github.event_name == 'pull_request'
