@@ -567,7 +567,7 @@ const demoSection = `
           text:
             "This page and the shell are what this Worker serves. The demos are not hosted here: both are real and " +
             "merged, and both run locally from their own repositories because neither can live on the Worker path.",
-          source: file("README.md", "Production is not deployed."),
+          source: file("README.md", "The demo apps the coverage page lists are not hosted here"),
         })}
 ${demos.demos.map(demoBlock).join("\n")}
       </section>`;

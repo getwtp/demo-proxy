@@ -299,6 +299,9 @@ node scripts/verify-deploy.mjs --url https://demo.vaultless.dev
 The second line is not optional politically: it is the only step that proves the bytes on the live site
 are the bytes you just built.
 
+The demo apps the coverage page lists are not hosted here: both are real and merged, and both run
+locally from their own repositories, because neither can live on the Worker's path.
+
 ### Still open
 
 1. **The free-plan CPU measurement** for Path A, above. It needs the drive, not a decision.
