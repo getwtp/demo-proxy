@@ -24,7 +24,13 @@ const WOULD_BLOCK = -11;
 // Off by default and off at no cost: without the option the ABI is bound
 // directly and no ring, timer, wrapper or message exists.
 
-const HOT = new Set(["waf_take_output"]);
+// Nothing is excluded: the pump's own call has to post too. In the first live
+// hang with this instrument the last entry that reached the page was
+// `waf_poll`, which measures 0.17 us flat, while the call the worker makes
+// immediately after it — `waf_take_output`, in `#pump` — was the one silent
+// entry, so it could not be named. Posting every call costs thousands of
+// messages a second and that is fine for an instrument that is off by default.
+const HOT = new Set();
 
 export const crumbs = { ring: new Array(64).fill(null), at: 0, seq: 0, inside: null, since: 0, clients: [] };
 
