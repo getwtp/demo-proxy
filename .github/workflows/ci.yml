@@ -40,6 +40,8 @@ jobs:
         run: node --test test/drift.test.mjs
       - name: the deploy read-back passes on a match and fails on every disagreement
         run: node --test test/provenance.test.mjs
+      - name: the policy gate passes on a card that says what we claim, and refuses one that does not
+        run: node --test test/policy-gate.test.mjs
       - name: build (verify the pinned wasm, bundle the worker and the shell)
         run: node build.mjs
       - name: the coverage page has a source for every sentence

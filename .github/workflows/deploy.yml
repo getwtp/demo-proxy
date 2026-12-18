@@ -19,6 +19,13 @@
 # reads the deployed Worker's own `/version` back from the live site. A worker
 # built from a tree that is not this commit fails the job. That single assertion
 # is what a deploy from a checkout nobody could name could not have survived.
+#
+# The Worker's provenance is half of what a deployment is: the shell is carried
+# by a relay whose policy belongs to the relay. `scripts/policy-gate.mjs` reads
+# that relay's published policy card before anything is published and fails the
+# job unless the card itself says what this demo claims it does — an allowlist,
+# configured by the operator, logging on, and a session cap published with a
+# value. An unreachable card is a failure, never a skip.
 name: deploy
 
 on:
@@ -85,6 +92,21 @@ jobs:
         id: stamp
         if: steps.credentials.outputs.present == 'true'
         run: node scripts/deploy-stamp.mjs
+
+      - name: the relay's policy card is the policy this demo claims
+        # The demo is two deployments: this Worker, and the relay it carries. The
+        # card is published by the relay binary from the values it enforces
+        # (wayfarer `docs/design/009-policy-card.md`), so it — not our config — is
+        # what this reads, and it runs before anything is published: a deployment
+        # whose relay enforces something else is not made good by serving pages.
+        # Public URL, no credentials, bounded by `--timeout`. An unreachable card
+        # fails the job, because a policy we cannot read is a policy we cannot
+        # claim. A card that does not say `hosts.policy: "allowlist"` with
+        # `source: "configured"` stops the deploy here.
+        if: steps.credentials.outputs.present == 'true' && github.event_name != 'pull_request'
+        env:
+          POLICY_CARD_URL: ${{ vars.POLICY_CARD_URL }}
+        run: node scripts/policy-gate.mjs
 
       - name: deploy to production
         # `push` to main and a manual dispatch are both production; a pull request
