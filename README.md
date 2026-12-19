@@ -610,6 +610,7 @@ commands are these three, and nothing else changes:
 npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts SET suspended_at = unixepoch() * 1000 WHERE email = 'someone@example.com'"
 
 # write the list the relay reads, from the relay host, with the key it already holds
+# (0600 by default on the temp file, renamed in as 0640 — the group is the unit's to set)
 ./scripts/deny-list.sh --key /etc/posthouse/ticket.key --out /etc/posthouse/deny.txt
 
 # lift: clear the field and rewrite the list, with no deploy and no relay restart
@@ -650,6 +651,10 @@ curl -fsS -H "x-wayfarer-signature: v1.k1.$sig" "https://demo.vaultless.dev/deny
   method_not_allowed`. An unsigned request learns nothing, not even how many accounts are listed.
 - The list is derived from `accounts.suspended_at`, the same column the mint refuses on, so what this
   route publishes and what `/ticket` refuses cannot disagree.
+- `scripts/deny-list.sh` writes the file **0640** (`--mode` changes it) with the same rename, because
+  the list names the accounts this deployment has suspended and a block list every account on the box
+  can read is a leak nobody notices later. The group is the unit's to set; a unit that `chmod`s or
+  `chown`s after the rename is consistent with this, not a replacement for it.
 - **A live session is not cut by a suspension.** The relay checks the list at admission, so a session
   already carrying streams ends at its ticket's expiry or its session cap — never with its streams
   dropped without a `RESET`. The relay half, including why the immediate kill is deliberately unbuilt,
