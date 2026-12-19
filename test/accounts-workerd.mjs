@@ -296,6 +296,34 @@ ABUSE_EMAIL = "${ABUSE_EMAIL}"
     const lifted = await dir({ "x-wayfarer-signature": `v1.k1.${signature}` });
     check("lifting the suspension empties the list",
       lifted.status === 200 && (await lifted.text()) === "", `${lifted.status}`);
+
+    // §5: closing the account over HTTP, on the route the Worker really serves —
+    // the one action that starts the retention clock, and the refusal that
+    // follows it. The sweep itself is a cron and is proven in
+    // `test/retention.test.mjs`; what this proves is that a person's press
+    // reaches it and that the cookie they already hold mints nothing afterwards.
+    const confirmPage = await fetch(`${BASE}/close`, { headers: cookieHeader(cookie) });
+    const confirmHtml = await confirmPage.text();
+    check("the close page asks for the word before it closes anything",
+      confirmPage.status === 200 && confirmHtml.includes('name="confirm"'), `${confirmPage.status}`);
+    const unconfirmed = await fetch(`${BASE}/close`, {
+      method: "POST",
+      headers: { ...cookieHeader(cookie), "content-type": "application/x-www-form-urlencoded" },
+      body: "confirm=yes",
+    });
+    check("a close without the word closes nothing",
+      unconfirmed.status === 400 && (await unconfirmed.text()).includes("close_not_confirmed"), `${unconfirmed.status}`);
+    const closedNow = await fetch(`${BASE}/close`, {
+      method: "POST",
+      headers: { ...cookieHeader(cookie), "content-type": "application/x-www-form-urlencoded" },
+      body: "confirm=close",
+    });
+    check("confirming closes the account and clears the cookie",
+      closedNow.status === 200 && /Max-Age=0|max-age=0/.test(closedNow.headers.get("set-cookie") ?? ""),
+      `${closedNow.status} ${closedNow.headers.get("set-cookie") ?? ""}`);
+    const afterClose = await fetch(`${BASE}/ticket`, { method: "POST", headers: cookieHeader(cookie) });
+    check("a closed account is refused by name with the cookie it already holds",
+      afterClose.status === 403 && (await afterClose.json()).reason === "account_closed", `${afterClose.status}`);
   } finally {
     stop();
   }
