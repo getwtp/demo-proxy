@@ -14,7 +14,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { bindsD1, missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
+import { CLASSES } from "../worker/quota.js";
+import { bindsD1, classProblems, missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "verify-deploy.mjs");
@@ -40,8 +41,27 @@ const D1 = bindsD1(TOML);
 const ACCOUNTS = D1 ? { configured: true, mail: false } : { configured: false };
 const TICKETS = { configured: true, kid: varsFromToml(TOML).TICKET_KID ?? "k1" };
 
-/** A deployment that answers `/version`, `/sw.js` and `/api/info` the way a build would. */
-async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200, policy = null, accounts = ACCOUNTS, ticket = TICKETS } = {}) {
+/** The class table this Worker publishes, from the one source it enforces. */
+function quotaOf() {
+  return {
+    minting: "free",
+    day_ms: 86_400_000,
+    ticket_window_ms: 3_600_000,
+    classes: {
+      free: {
+        carriers_per_account: CLASSES.free.carriers,
+        streams_per_carrier: CLASSES.free.streamsPerCarrier,
+        session_bytes: CLASSES.free.sessionBytes,
+        daily_bytes: CLASSES.free.dailyBytes,
+        tickets_per_hour: CLASSES.free.ticketsPerHour,
+      },
+    },
+  };
+}
+
+/** A deployment that answers `/version`, `/sw.js`, `/api/info` — and, because the
+ * relay's card is read from the same fixture in the cross-seam test, `/policy`. */
+async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, status = 200, policy = null, quota = quotaOf(), card = null, accounts = ACCOUNTS, ticket = TICKETS } = {}) {
   const server = createServer((request, response) => {
     if (request.url === "/version") {
       if (status !== 200) {
@@ -56,7 +76,11 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
     if (request.url === "/api/info") {
       response
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ name: "demo-proxy", accounts: accounts ?? undefined, ticket: ticket ?? undefined, policy: policy ?? LIVE }));
+        .end(JSON.stringify({ name: "demo-proxy", accounts: accounts ?? undefined, ticket: ticket ?? undefined, quota, policy: policy ?? LIVE }));
+      return;
+    }
+    if (request.url === "/policy" && card) {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(card));
       return;
     }
     if (request.url === "/sw.js") {
@@ -82,12 +106,13 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
 // Async, not `spawnSync`: this file is also the server the child reads from, and a
 // synchronous spawn blocks the event loop that would answer it — the first
 // version of this test deadlocked and looked like a hang in the check.
-function verify(url, { sha = SHA, relay = RELAY, environment = null } = {}) {
+function verify(url, { sha = SHA, relay = RELAY, environment = null, relayCard = null } = {}) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
       [SCRIPT, "--url", url, "--sha", sha, "--relay", relay, "--attempts", "2", "--wait", "10",
-        ...(environment ? ["--env", environment] : [])],
+        ...(environment ? ["--env", environment] : []),
+        ...(relayCard ? ["--relay-card", relayCard] : [])],
       { encoding: "utf8", timeout: 30_000 },
       (error, stdout, stderr) => resolve({ status: error ? (error.code ?? -1) : 0, stdout, stderr }),
     );
@@ -290,4 +315,70 @@ test("a card whose hostListPinned disagrees with the hosts it names fails", () =
   const [problem] = postureProblems(vars, { policy: { ...LIVE, hostListPinned: false } });
   assert.ok(problem.includes("hostListPinned=false"), problem);
   assert.deepEqual(postureProblems(vars, { policy: { ...LIVE, hostListPinned: true } }), []);
+});
+
+test("the two cards' class tables are compared field by field, and a difference is named", () => {
+  const info = { quota: quotaOf() };
+  const card = {
+    tickets: {
+      classes: {
+        free: {
+          carriers_per_account: CLASSES.free.carriers,
+          streams_per_carrier: CLASSES.free.streamsPerCarrier,
+          session_bytes: CLASSES.free.sessionBytes,
+        },
+      },
+    },
+  };
+  assert.deepEqual(classProblems(info, card), []);
+
+  // Each number is compared, so a class that means one thing at issuance and
+  // another at admission cannot pass on the strength of the others.
+  for (const [field, value] of [
+    ["carriers_per_account", 3],
+    ["streams_per_carrier", 16],
+    ["session_bytes", 1024],
+  ]) {
+    const moved = structuredClone(card);
+    moved.tickets.classes.free[field] = value;
+    const problems = classProblems(info, moved);
+    assert.equal(problems.length, 1, field);
+    assert.match(problems[0], new RegExp(`"free" ${field} is ${value}`), field);
+  }
+
+  // A class this Worker enforces that the relay has never heard of is its own
+  // disagreement: the ticket would be minted for a class the relay refuses.
+  assert.match(classProblems(info, { tickets: { classes: {} } })[0], /the relay's card does not publish it/);
+  // And a card that publishes no table at all is not a pass.
+  assert.match(classProblems(info, { tickets: {} })[0], /publishes no ticket classes/);
+});
+
+test("a deploy whose relay card disagrees about the class table fails and says which field", async (t) => {
+  const card = {
+    schema: 1,
+    tickets: {
+      verify: "on",
+      classes: {
+        free: {
+          carriers_per_account: CLASSES.free.carriers,
+          streams_per_carrier: CLASSES.free.streamsPerCarrier,
+          session_bytes: CLASSES.free.sessionBytes,
+        },
+      },
+    },
+  };
+  const site = await serve({ card });
+  t.after(site.close);
+
+  const agreed = await verify(site.url, { relayCard: `${site.url}/policy` });
+  assert.equal(agreed.status, 0, agreed.stderr);
+  assert.match(agreed.stdout, /class table equal to the relay card/);
+
+  const moved = structuredClone(card);
+  moved.tickets.classes.free.session_bytes = 1024;
+  const disagreeing = await serve({ card: moved });
+  t.after(disagreeing.close);
+  const failed = await verify(disagreeing.url, { relayCard: `${disagreeing.url}/policy` });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /class "free" session_bytes is 1024 on the relay's card and 536870912 here/);
 });
