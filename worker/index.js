@@ -10,6 +10,7 @@ import { connect } from "cloudflare:sockets";
 
 import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
+import { denyList } from "./deny.js";
 import { accounts as accountRoutes, state as accountState } from "./signin.js";
 import { state as mailState } from "./mail.js";
 import { published as quotas } from "./quota.js";
@@ -73,6 +74,15 @@ export default {
     // mint reads. An unsigned post is refused by name.
     if (url.pathname === "/api/usage") {
       return usage(request, env);
+    }
+
+    // The account deny list (accounts-and-quotas.md §4). The relay does not call
+    // this: it reads a file, and `scripts/deny-list.sh` is what writes it. This
+    // is the one place that file can come from, derived from the same
+    // `suspended_at` field the mint refuses on, and signed with the ticket key
+    // so the list itself is not public.
+    if (url.pathname === "/deny-list") {
+      return denyList(request, env);
     }
 
     // Accounts, sign-in and the terms record (accounts-and-quotas.md §2). These

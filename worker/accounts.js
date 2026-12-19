@@ -83,6 +83,16 @@ export async function suspend(db, { accountId, email, now, suspended = true }) {
   return db.run(`UPDATE accounts SET suspended_at = ? WHERE email = ?`, [when, email]);
 }
 
+/** Every suspended account, by id and address, in one read: the account deny
+ * list the relay consumes (accounts-and-quotas.md §4). It is derived from the
+ * same field `worker/ticket.js` refuses on, so the list cannot disagree with the
+ * mint about who is suspended. */
+export async function suspendedAccounts(db) {
+  return db.all(
+    `SELECT account_id, email, suspended_at FROM accounts WHERE suspended_at IS NOT NULL ORDER BY account_id`,
+  );
+}
+
 /** Every link that could still be redeemed for this account stops being
  * redeemable. Called when a new one is issued: two live links is a replay window
  * that one mailbox holder can widen at will. */

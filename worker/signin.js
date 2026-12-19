@@ -292,9 +292,18 @@ async function redeem(request, env, value, now) {
   await markVerified(db, account.account_id, now);
   await noteSignIn(db, account.account_id, now);
   const cookie = await session.issue(env.SESSION_KEY, account.account_id, now);
+  const jar = { "set-cookie": session.setCookie(session.COOKIE, cookie) };
   const fresh = await accountById(db, account.account_id);
+  // §4: a suspended account can still sign in — the door that closes is the
+  // ticket, not the mailbox — so the person is told why nothing works instead of
+  // being sent to a shell that refuses without saying anything. The cookie is
+  // set either way: what refuses is the row, and an operator lifting the
+  // suspension must not also need this browser to sign in again.
+  if (fresh && fresh.suspended_at !== null) {
+    return pages.suspended({ abuse: abuse(env), email: fresh.email, extra: jar });
+  }
   const next = fresh?.terms_version === terms.version(env) ? "/" : "/terms";
-  return redirect(next, { "set-cookie": session.setCookie(session.COOKIE, cookie) });
+  return redirect(next, jar);
 }
 
 /** Every dead-link answer, named. A link that fails silently is
