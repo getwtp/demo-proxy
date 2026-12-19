@@ -18,7 +18,7 @@
 // read the relay's `--ticket-key` file. No new secret, no shared password, and
 // an unsigned request learns nothing — not even how many accounts are listed.
 
-import { suspendedAccounts } from "./accounts.js";
+import { refusedAccounts } from "./accounts.js";
 import { database } from "./db.js";
 import { verifyB64url } from "./digest.js";
 import { config } from "./keys.js";
@@ -118,7 +118,7 @@ export async function denyList(request, env = {}, now = Date.now()) {
     return refuse(401, "bad_signature", "the signature is not this deployment's");
   }
 
-  const rows = await suspendedAccounts(db);
+  const rows = await refusedAccounts(db);
   // One id per line, sorted, with a trailing newline so the file ends like a
   // text file and `wc -l` counts what the relay will read. An empty list is an
   // empty body — the honest shape of "nobody is suspended".

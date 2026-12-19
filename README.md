@@ -509,6 +509,7 @@ quote was checked there.
 | `worker/quota.js` | The class table: one copy of the numbers `/api/info` publishes and the mint enforces. |
 | `worker/usage.js` | The rollup route: signature, window, replay, and the fold into the day. |
 | `test/accounts.test.mjs` | The store on a real SQLite: single use, revocation on issue, expiry, retention, counters. |
+| `test/retention.test.mjs` | §5’s windows: the sweep deleting a closed account’s record at the boundary and not a second earlier, the close route’s refusals, and the deploy gate failing when the relay’s card and the terms page disagree. |
 | `test/signin.test.mjs` | The routes: the mail, the confirm step, the cookie, assent, and every refusal by name. |
 | `test/accounts-workerd.mjs` | The D1 path for real, over HTTP, under workerd. Not in CI: it starts a server and kills it by pid. |
 | `test/helpers/d1.mjs` | D1's request surface over `node:sqlite`, so the adapter in `worker/db.js` is what every gate executes. |
@@ -559,7 +560,9 @@ record of which terms were accepted and when, and one field that suspends.
 | `GET /terms` | The terms in force, with the version the mint will check. |
 | `POST /terms` | Records acceptance of the version the page showed, with a keyed hash of the address it came from. |
 | `POST /signout` | Clears the cookie. |
-| `GET /deny-list?exp=…` | The suspended account ids the relay reads, signed with the ticket key. Operator only. |
+| `GET /close` | The confirmation page for closing an account. Closes nothing. |
+| `POST /close` | Closes the account — `deleted_at`, set once — and clears the cookie. Needs the word `close` typed. |
+| `GET /deny-list?exp=…` | The suspended and closed account ids the relay reads, signed with the ticket key. Operator only. |
 
 The session cookie (`wf_account`) is a signed statement of *which account this browser proved* —
 `HttpOnly`, `Secure`, `SameSite=Lax`, 30 days — and it deliberately carries nothing else. Every route
@@ -570,9 +573,19 @@ setting `suspended_at` takes effect on the next request, whatever cookie the bro
 
 | Table | Columns | Kept |
 |---|---|---|
-| `accounts` | `account_id`, `email`, `email_verified_at`, `terms_version`, `terms_accepted_at`, `terms_ip_hash`, `suspended_at`, `created_at`, `last_signin_at` | Life of the account plus 30 days |
+| `accounts` | `account_id`, `email`, `email_verified_at`, `terms_version`, `terms_accepted_at`, `terms_ip_hash`, `suspended_at`, `deleted_at`, `created_at`, `last_signin_at` | Life of the account plus 30 days |
+| `usage_ledger` | the day’s total per account | Life of the account plus 30 days |
+| `usage_windows` | the relay’s 60 s windows, per account | Seven days |
 | `sign_in_links` | SHA-256 of the token, `account_id`, `email`, `issued_at`, `expires_at`, `used_at`, `redeemed_ip_hash`, `revoked_at` | Seven days past expiry, then deleted |
 | `counters` | keyed-hashed bucket, window start, count | 24 hours |
+
+The two 30-day windows are code, not a policy sentence: `worker/retention.js` holds both numbers, and
+`sweep()` — run daily by the `[triggers] crons` entry in `wrangler.toml` — deletes a closed account’s
+row, its link hashes, its usage windows and its ledger once its grace window is over, and deletes
+nothing about an account nobody closed. `POST /close` is what starts that clock, and
+`test/retention.test.mjs` proves the boundary in both directions. The relay’s own window — one line per
+connection, kept 30 days — is that relay’s number and not this Worker’s; `/api/info` publishes it here so
+`scripts/verify-deploy.mjs --relay-card` fails a deploy whose terms page and live relay disagree.
 
 No raw address is stored anywhere: `terms_ip_hash` and `redeemed_ip_hash` are HMAC-SHA-256 under
 `IP_HASH_KEY`, because an unsalted hash of an IPv4 address is a lookup table away from the address.

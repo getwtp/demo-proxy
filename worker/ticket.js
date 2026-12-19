@@ -135,6 +135,12 @@ export async function ticket(request, env = {}, now = Date.now()) {
   if (account.suspended_at !== null) {
     return refuse(403, "account_suspended", "this account is suspended");
   }
+  // §5: a closed account is refused by name for the grace window, so a browser
+  // holding a cookie from before the close cannot mint its way past it. The
+  // account row is what says so — never the cookie.
+  if (account.deleted_at !== null) {
+    return refuse(403, "account_closed", "this account has been closed");
+  }
   if (account.email_verified_at === null) {
     return refuse(403, "email_not_verified", "this account has not proved its email address");
   }

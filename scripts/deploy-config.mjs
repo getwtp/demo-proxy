@@ -185,6 +185,42 @@ const field = (value) => (value === undefined ? "(absent)" : JSON.stringify(valu
  * can see the other half — so a deploy reads both live cards and names each
  * disagreement.
  */
+/**
+ * §5's retention, held across the seam.
+ *
+ * The terms page tells a reader how long the *relay* keeps the connection line,
+ * and that number is this Worker's copy of the relay's. The copy is only a
+ * promise while it equals what the relay's pruner deletes at, so this compares
+ * the deployed `/api/info` copy against the live card's `logging.retention` —
+ * the value the relay publishes from the constant its pruner enforces.
+ *
+ * A deploy whose page promises thirty days to a relay that keeps seven is
+ * exactly the failure §5 exists to stop, and no unit test in either repository
+ * can see the other half.
+ */
+export function retentionProblems(info, card) {
+  const problems = [];
+  const published = info?.retention?.usage_line_days;
+  const enforced = card?.logging?.retention?.value;
+  const writes = card?.logging?.usage?.value;
+  if (!Number.isInteger(published)) {
+    problems.push("this Worker publishes no retention.usage_line_days, so the terms page's number cannot be compared with the relay's");
+    return problems;
+  }
+  if (writes !== "on") {
+    problems.push(
+      `the relay's card says its usage line is ${field(writes)}, so it keeps nothing and this Worker's page promises ${published} days`,
+    );
+    return problems;
+  }
+  if (enforced !== `${published} days`) {
+    problems.push(
+      `the relay's card publishes retention ${field(enforced)} and this Worker's terms page promises ${published} days`,
+    );
+  }
+  return problems;
+}
+
 export function classProblems(info, card) {
   const problems = [];
   const mine = info?.quota?.classes ?? {};

@@ -15,6 +15,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CLASSES } from "../worker/quota.js";
+import { USAGE_LINE_DAYS, published as retention } from "../worker/retention.js";
 import { bindsD1, classProblems, missingVars, postureProblems, relayFromToml, resolveRelay, sameRelay, varsFromToml } from "../scripts/deploy-config.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -76,7 +77,7 @@ async function serve({ sha = SHA, dirty = false, relay = RELAY, bundle = null, s
     if (request.url === "/api/info") {
       response
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ name: "demo-proxy", accounts: accounts ?? undefined, ticket: ticket ?? undefined, quota, policy: policy ?? LIVE }));
+        .end(JSON.stringify({ name: "demo-proxy", accounts: accounts ?? undefined, ticket: ticket ?? undefined, quota, retention: retention(), policy: policy ?? LIVE }));
       return;
     }
     if (request.url === "/policy" && card) {
@@ -367,6 +368,13 @@ test("a deploy whose relay card disagrees about the class table fails and says w
       },
     },
   };
+  // §5: a live card publishes the logging half too, and this gate holds the
+  // terms page's copy of the relay's window to it — so the fixture carries what
+  // a real relay publishes rather than the one member this test was written for.
+  card.logging = {
+    usage: { value: "on", source: "configured", dir: "/var/log/posthouse" },
+    retention: { value: `${USAGE_LINE_DAYS} days`, source: "enforced" },
+  };
   const site = await serve({ card });
   t.after(site.close);
 
@@ -381,4 +389,18 @@ test("a deploy whose relay card disagrees about the class table fails and says w
   const failed = await verify(disagreeing.url, { relayCard: `${disagreeing.url}/policy` });
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /class "free" session_bytes is 1024 on the relay's card and 536870912 here/);
+
+  // And a relay that keeps a different window than the terms page promises is
+  // the same kind of disagreement: the page would be quoting a number nothing
+  // on the relay deletes at.
+  const shorter = structuredClone(card);
+  shorter.logging.retention.value = "7 days";
+  const drift = await serve({ card: shorter });
+  t.after(drift.close);
+  const retentionFailure = await verify(drift.url, { relayCard: `${drift.url}/policy` });
+  assert.equal(retentionFailure.status, 1);
+  assert.match(
+    retentionFailure.stderr,
+    /retention "7 days" and this Worker's terms page promises 30 days/,
+  );
 });

@@ -80,7 +80,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - name: one account per mailbox, a link that works once, assent, and the mint's refusals
-        run: node --test test/accounts.test.mjs test/signin.test.mjs test/ticket.test.mjs
+        run: node --test test/accounts.test.mjs test/signin.test.mjs test/ticket.test.mjs test/retention.test.mjs
 
   browser-gate:
     runs-on: ubuntu-latest

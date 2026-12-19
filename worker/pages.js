@@ -147,6 +147,51 @@ it up.</p>`,
   );
 }
 
+/** The confirmation step for §5's retention clock. Nothing is closed by
+ * looking at this page: the POST needs the word typed, because a closed account
+ * is the one thing here a person cannot undo. */
+export function closeAccount({ abuse, account, graceDays, usageDays }) {
+  const report = abuseParagraph(abuse);
+  return html(
+    document({
+      title: "Close your account",
+      body: `<h1>Close your account</h1>
+<p class="sub">Signed in as ${escape(account.email)}.</p>
+<p class="notice">Closing stops this account signing in or minting a ticket. Its record — your address, that
+you accepted these terms, and the daily byte totals — is deleted ${escape(String(graceDays))} days after today, and
+the address cannot open a new account until then.</p>
+<p>The relay's own record is separate and shorter: one line per connection, kept for ${escape(String(usageDays))} days.</p>
+<form method="post" action="/close">
+  <label for="confirm">Type close to confirm</label>
+  <input id="confirm" name="confirm" type="text" autocomplete="off" required />
+  <button type="submit">Close this account</button>
+</form>
+${report ? `<p>${escape(report.join(" "))}</p>` : ""}
+<nav><a href="/terms">What this service keeps, and for how long</a> &middot; <a href="/">Back to the demo</a></nav>`,
+    }),
+  );
+}
+
+/** What a person sees after closing. It names the window, because the number
+ * they were promised is the number they should be able to check. */
+export function closed({ abuse, graceDays, extra = {} }) {
+  const report = abuseParagraph(abuse);
+  return html(
+    document({
+      title: "This account is closed",
+      body: `<h1>This account is closed</h1>
+<p>No ticket is issued for it any more, so the relay will not admit it. Anything still running ends within
+ten minutes, which is the life of a ticket.</p>
+<p>Everything kept about it — the address, the terms record and the daily byte totals — is deleted in
+${escape(String(graceDays))} days. Until then the address cannot open a new account.</p>
+${report ? `<p>${escape(report.join(" "))}</p>` : ""}
+<nav><a href="/">Back to the demo</a></nav>`,
+    }),
+    200,
+    extra,
+  );
+}
+
 export function terms({ version, abuse, account, message = null }) {
   const report = abuseParagraph(abuse);
   const paragraphs = PARAGRAPHS.map((lines) => `<p>${escape(lines.join(" "))}</p>`).join("\n");
@@ -176,7 +221,7 @@ ${paragraphs}
 ${report ? `<p>${escape(report.join(" "))}</p>` : ""}
 ${accepted}
 ${form}
-<nav><a href="/">Back to the demo</a>${account ? ` &middot; <a href="/signin">Sign in to another account</a>` : ""}</nav>`,
+<nav><a href="/">Back to the demo</a>${account ? ` &middot; <a href="/close">Close this account</a> &middot; <a href="/signin">Sign in to another account</a>` : ""}</nav>`,
     }),
   );
 }

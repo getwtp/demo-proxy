@@ -29,6 +29,7 @@ import { database } from "./db.js";
 import { base64url, keyedHex, sha256Hex } from "./digest.js";
 import * as mail from "./mail.js";
 import * as pages from "./pages.js";
+import * as retention from "./retention.js";
 import * as session from "./session.js";
 import * as terms from "./terms.js";
 
@@ -135,7 +136,72 @@ export async function accounts(request, env, url, now = Date.now()) {
     if (request.method !== "POST") return methodNotAllowed("POST");
     return redirect("/signin", { "set-cookie": session.clearCookie(session.COOKIE) });
   }
+  // §5: closing an account is what starts the retention clock, so it is a route
+  // a person can reach rather than an operator's UPDATE nobody is told about.
+  // A GET is the confirmation — and a mail client that prefetched a link would
+  // consume nothing, because nothing is consumed here but a row that already
+  // says what it is going to do.
+  if (path === "/close") {
+    if (request.method === "GET") return showClose(request, env, now);
+    if (request.method === "POST") return closeIt(request, env, now);
+    return methodNotAllowed("GET, POST");
+  }
   return pages.notice({ title: "Nothing here", message: `Nothing is served at ${path}.`, reason: "not_found", status: 404 });
+}
+
+/** The page a closed account lands on, wherever it tried to come back. Named
+ * `account_closed`, the same word the mint answers with. */
+function closedPage(env) {
+  return pages.notice({
+    title: "This account is closed",
+    message: `This account was closed, so it cannot sign in or mint a ticket. Its record is deleted ${retention.ACCOUNT_GRACE_DAYS} days after it was closed, and until then the address cannot open a new account.`,
+    reason: "account_closed",
+    status: 403,
+    link: { href: "/terms", text: "What this service keeps, and for how long" },
+  });
+}
+
+async function showClose(request, env, now) {
+  const account = await signedIn(env, request, now);
+  if (!account) return pages.signIn({ abuse: abuse(env), message: "Sign in first, then close your account." });
+  if (retention.closed(account)) return closedPage(env);
+  return pages.closeAccount({
+    abuse: abuse(env),
+    account,
+    graceDays: retention.ACCOUNT_GRACE_DAYS,
+    usageDays: retention.USAGE_LINE_DAYS,
+  });
+}
+
+async function closeIt(request, env, now) {
+  const account = await signedIn(env, request, now);
+  if (!account) return pages.signIn({ abuse: abuse(env), message: "Sign in first, then close your account." });
+  const db = database(env);
+  if (!retention.closed(account)) {
+    // The word has to be typed: this is the one action here that a person
+    // cannot undo, and a button a stray click can reach is a button that closes
+    // someone's account by accident.
+    let form;
+    try {
+      form = await request.formData();
+    } catch {
+      return pages.notice({ title: "That form did not arrive", message: "Send the word as a form field.", reason: "invalid_form", status: 400 });
+    }
+    if (String(form.get("confirm") ?? "").trim().toLowerCase() !== "close") {
+      return pages.notice({
+        title: "Nothing was closed",
+        message: "The word close was not sent, so this account is exactly as it was.",
+        reason: "close_not_confirmed",
+        status: 400,
+        link: { href: "/close", text: "Back to closing your account" },
+      });
+    }
+    await retention.closeAccount(db, { accountId: account.account_id, now });
+    // A live link into an account that can no longer do anything is a credential
+    // with no use and no owner: revoked here rather than left to expire.
+    await revokeOpenLinks(db, account.account_id, now);
+  }
+  return pages.closed({ abuse: abuse(env), graceDays: retention.ACCOUNT_GRACE_DAYS, extra: { "set-cookie": session.clearCookie(session.COOKIE) } });
 }
 
 function methodNotAllowed(allow) {
@@ -200,6 +266,10 @@ async function requestLink(request, env, url, now) {
   if (!account) {
     return pages.notice({ title: "That did not work", message: "The account could not be stored.", reason: "accounts_unavailable", status: 500 });
   }
+  // §5: a closed account is not signed back in. Sending a link would be a live
+  // credential for an account that can mint nothing, and the mailbox is still
+  // reserved until the record is deleted.
+  if (retention.closed(account)) return closedPage(env);
   const value = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const hash = await sha256Hex(value);
   await issueLink(db, {
