@@ -16,7 +16,7 @@ import { denyList } from "./deny.js";
 import { accounts as accountRoutes, state as accountState } from "./signin.js";
 import { state as mailState } from "./mail.js";
 import { published as quotas } from "./quota.js";
-import { published as retention, sweep } from "./retention.js";
+import { published as retentionNumbers, sweep } from "./retention.js";
 import { TTL_SECONDS, config, ticket } from "./ticket.js";
 import { usage } from "./usage.js";
 import { version as termsVersion } from "./terms.js";
@@ -146,7 +146,7 @@ export default {
           // relay's window, published here so `scripts/verify-deploy.mjs
           // --relay-card` can fail a deploy whose page and relay disagree;
           // `account_grace_days` is this Worker's, and `sweep()` deletes at it.
-          retention: published(),
+          retention: retentionNumbers(),
           accounts: {
             configured: accountState(env).ready,
             missing: accountState(env).missing ?? null,

@@ -249,7 +249,19 @@ test("the deploy gate fails when the relay's window is not the one the page prom
 
 test("the Worker publishes the retention and runs the sweep on a schedule", () => {
   const entry = readFileSync(path.join(ROOT, "worker", "index.js"), "utf8");
-  assert.match(entry, /retention: published\(\)/, "/api/info publishes the numbers");
+  // The identifier is read out of the import rather than typed here: the first
+  // version of this assertion named a function nothing imported, and every gate
+  // that parses source stayed green while /api/info threw at request time. The
+  // entry point cannot be imported under `node --test` (`cloudflare:sockets`),
+  // so the pair — import and call — is what is checked, and
+  // `test/accounts-workerd.mjs` is the run that executes it for real.
+  const imported = /import \{ published as (\w+), sweep \} from "\.\/retention\.js";/.exec(entry);
+  assert.ok(imported, "the retention module is imported by the entry point");
+  assert.match(
+    entry,
+    new RegExp(`retention: ${imported[1]}\(\)`),
+    "/api/info publishes the numbers from the import it names",
+  );
   assert.match(entry, /async scheduled\(/, "the sweep has a scheduled handler");
   assert.match(entry, /const gone = await sweep\(db, now\)/);
   const toml = readFileSync(path.join(ROOT, "wrangler.toml"), "utf8");

@@ -161,6 +161,14 @@ ABUSE_EMAIL = "${ABUSE_EMAIL}"
     // The kid the relay must know: a mismatch is refused exactly like a bad
     // signature, so the card on each side is the only place it can be seen.
     check("the deployment publishes the ticket kid it mints with", info.ticket.kid === "k1", JSON.stringify(info.ticket));
+    // §5: the retention the terms page promises, published from the one copy of
+    // the numbers. A missing block here is a page promising a window to a relay
+    // nothing compared it with.
+    check(
+      "the deployment publishes the retention the terms page promises",
+      info.retention?.usage_line_days === 30 && info.retention?.account_grace_days === 30,
+      JSON.stringify(info.retention),
+    );
 
     // The abuse address travels from the config to the page a stranger reads:
     // a var that never reaches the sign-in page is a var that is not deployed.
