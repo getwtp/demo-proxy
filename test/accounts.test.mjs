@@ -30,7 +30,10 @@ import { database } from "../worker/db.js";
 import { d1 } from "./helpers/d1.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SCHEMA = readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8");
+const SCHEMA =
+  readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8") +
+  "\n" +
+  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8");
 
 const T0 = 1_800_000_000_000;
 const HOUR = 3_600_000;

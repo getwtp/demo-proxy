@@ -171,3 +171,43 @@ export function sameRelay(a, b) {
   };
   return normalize(a) === normalize(b);
 }
+
+const field = (value) => (value === undefined ? "(absent)" : JSON.stringify(value));
+
+/**
+ * The relay's published class table against this Worker's, field by field
+ * (accounts-and-quotas.md §3).
+ *
+ * §3 lives on both sides of the seam: the relay enforces carriers, streams and
+ * bytes per session in the class it maps a ticket's name to, and this Worker
+ * enforces the day and the ticket rate. A class whose numbers differ between the
+ * two cards is a quota nobody can predict, and neither repository's unit tests
+ * can see the other half — so a deploy reads both live cards and names each
+ * disagreement.
+ */
+export function classProblems(info, card) {
+  const problems = [];
+  const mine = info?.quota?.classes ?? {};
+  const theirs = card?.tickets?.classes ?? null;
+  if (!theirs) {
+    return ["the relay's card publishes no ticket classes, so the quotas on the two sides cannot be compared"];
+  }
+  // The three numbers both sides publish under the same names: the relay enforces
+  // them at admission, this Worker restates them so a reader of one card sees the
+  // whole class.
+  const fields = ["carriers_per_account", "streams_per_carrier", "session_bytes"];
+  for (const [name, numbers] of Object.entries(mine)) {
+    if (!theirs[name]) {
+      problems.push(`this Worker enforces the "${name}" class and the relay's card does not publish it`);
+      continue;
+    }
+    for (const key of fields) {
+      if (theirs[name][key] !== numbers[key]) {
+        problems.push(
+          `class "${name}" ${key} is ${field(theirs[name][key])} on the relay's card and ${field(numbers[key])} here`,
+        );
+      }
+    }
+  }
+  return problems;
+}

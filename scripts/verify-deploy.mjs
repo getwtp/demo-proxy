@@ -26,7 +26,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { bindsD1, postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
+import { bindsD1, classProblems, postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STAMP = path.join(ROOT, "worker", "build-stamp.js");
@@ -44,7 +44,7 @@ class Stop extends Error {
 
 function usage(message) {
   console.error(`verify-deploy: ${message}`);
-  console.error("usage: node scripts/verify-deploy.mjs --url <url> [--sha <sha>] [--relay <relay>] [--env <name>] [--attempts N] [--wait MS]");
+  console.error("usage: node scripts/verify-deploy.mjs --url <url> [--sha <sha>] [--relay <relay>] [--env <name>] [--relay-card <url>] [--attempts N] [--wait MS]");
   throw new Stop(2);
 }
 
@@ -67,7 +67,7 @@ async function get(target) {
  * One attempt. Returns the disagreements, each already a sentence a person can
  * act on; an empty list means the live site is the build.
  */
-async function inspect(origin, expectSha, expectRelay, expectVars, expectD1) {
+async function inspect(origin, expectSha, expectRelay, expectVars, expectD1, relayCard) {
   const problems = [];
 
   let stamp;
@@ -111,15 +111,30 @@ async function inspect(origin, expectSha, expectRelay, expectVars, expectD1) {
   // The posture it actually enforces, against the [vars] this checkout means it
   // to have. A var that landed in the wrong TOML table is absent at runtime and
   // says nothing in `/version`; this is the read that names it.
+  let info = null;
   try {
     const answer = await get(`${origin}/api/info`);
     if (answer.status !== 200) {
       problems.push(`GET /api/info answered ${answer.status}, so this deployment does not publish its policy`);
     } else {
-      problems.push(...postureProblems(expectVars, JSON.parse(answer.body), { d1: expectD1 }));
+      info = JSON.parse(answer.body);
+      problems.push(...postureProblems(expectVars, info, { d1: expectD1 }));
     }
   } catch (error) {
     problems.push(`GET /api/info failed: ${error?.message ?? error}`);
+  }
+
+  if (relayCard !== "") {
+    try {
+      const answer = await get(relayCard);
+      if (answer.status !== 200) {
+        problems.push(`GET ${relayCard} answered ${answer.status}, so the relay's classes cannot be compared with this Worker's`);
+      } else if (info) {
+        problems.push(...classProblems(info, JSON.parse(answer.body)));
+      }
+    } catch (error) {
+      problems.push(`GET ${relayCard} failed: ${error?.message ?? error}`);
+    }
   }
 
   return problems;
@@ -150,6 +165,9 @@ async function main() {
   const expectVars = varsFromToml(toml, section);
   const expectD1 = bindsD1(toml);
   if (Object.keys(expectVars).length === 0) usage(`wrangler.toml has no [${section}], so there is nothing to hold the deployment to`);
+  // The relay's own card, when given: §3 lives on both sides, and a class whose
+  // numbers differ between the two cards is a quota nobody can predict.
+  const relayCard = arg("relay-card", "");
   const attempts = Math.max(1, Number(arg("attempts", "6")) || 1);
   const waitMs = Math.max(0, Number(arg("wait", "3000")) || 0);
 
@@ -166,11 +184,12 @@ async function main() {
   const started = Date.now();
   let problems = ["the first attempt did not run"];
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    problems = await inspect(origin, expectSha, expectRelay, expectVars, expectD1);
+    problems = await inspect(origin, expectSha, expectRelay, expectVars, expectD1, relayCard);
     if (problems.length === 0) {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       console.log(`live  ${origin} is build ${expectSha}`);
       console.log(`      relay ${expectRelay}, /version, /sw.js and /api/info agree, tree clean`);
+      if (relayCard !== "") console.log(`      class table equal to the relay card at ${relayCard}`);
       console.log(`      matched on attempt ${attempt} of ${attempts} in ${seconds} s`);
       return 0;
     }

@@ -12,6 +12,13 @@
 // edited a number inside a signed ticket would otherwise choose its own quota),
 // and the key is never echoed, logged or put on the wire — only its signature is.
 //
+// §3 is the two gates at the bottom of the route, and both are refusals at
+// issuance rather than in flight, because the front never sees traffic: the day's
+// ledger (folded from the relay's signed rollups, `worker/usage.js`) and three
+// tickets an hour. Neither is the wall — the relay's per-session byte limit is,
+// and it is published on the relay's own card — but they are what makes the day
+// and the account, and a refusal here is the only place those can happen.
+//
 // §2 turned it from a fixed test id into a real account, and that is what the
 // refusals below are for. **The checks read the account row, never the cookie**:
 // a cookie says which account this browser proved, and nothing about whether that
@@ -22,7 +29,10 @@
 import { accountById, hit } from "./accounts.js";
 import { database } from "./db.js";
 import { base64url } from "./digest.js";
+import { config as keyConfig } from "./keys.js";
+import { DAY_MS, TICKET_WINDOW_MS, dayStart, quotaFor } from "./quota.js";
 import * as session from "./session.js";
+import { spent } from "./usage.js";
 import { version as termsVersion } from "./terms.js";
 
 /** How long a minted ticket is good for. It is the bound on overshoot for every
@@ -30,28 +40,15 @@ import { version as termsVersion } from "./terms.js";
  * it is 10 minutes and not a day. */
 export const TTL_SECONDS = 600;
 
-/** §3: three tickets per account per hour, so a page cannot farm tickets. In D1
- * rather than in this isolate's memory, so the fourth request is refused by the
- * deployment and not by whichever isolate happened to see the first three. */
-export const MINT_LIMIT = 3;
-export const MINT_WINDOW_MS = 60 * 60 * 1000;
-
 const encoder = new TextEncoder();
 
-/** The key as both halves must hold it. The relay trims trailing line endings
- * from its key file, so a secret pasted through `wrangler secret put` with a
- * newline on the end is the same key on both sides rather than a deployment that
- * verifies nothing one refusal at a time. */
-function keyOf(value) {
-  return String(value ?? "").replace(/[\r\n]+$/, "");
-}
-
-/** What this deployment is configured to mint, from its environment. */
+/** What this deployment is configured to mint, from its environment: the key it
+ * signs with (shared with the rollup route), the class it asks the relay for, and
+ * the terms in force. */
 export function config(env = {}) {
   return {
-    secret: keyOf(env.TICKET_KEY),
-    kid: env.TICKET_KID || "k1",
-    quotaClass: env.TICKET_CLASS || "free",
+    ...keyConfig(env),
+    quotaClass: quotaFor(env)?.name ?? String(env.TICKET_CLASS ?? "free"),
     terms: termsVersion(env),
   };
 }
@@ -104,7 +101,15 @@ export async function ticket(request, env = {}, now = Date.now()) {
   if (request.method !== "POST") {
     return answer(405, { error: "POST a ticket request; this route mints nothing on a GET", reason: "method_not_allowed", minted: false }, { allow: "POST" });
   }
-  const { secret, kid, quotaClass, terms } = config(env);
+  const { secret, kid, quotaClass: namedClass, terms } = config(env);
+  const quota = quotaFor(env);
+  if (!quota || quota.name !== namedClass) {
+    // A class with no row in `worker/quota.js` has no daily budget, no ticket
+    // rate and no session wall this deployment can state. Minting one would be
+    // minting an unlimited account under a name nobody can price, so it is
+    // refused rather than defaulted.
+    return refuse(503, "quota_class_unknown", `this deployment mints the "${namedClass}" class, and it has no budget configured`);
+  }
   if (secret === "") {
     // The deployment is not configured for accounts. Say so plainly: a 500 that
     // looked like a bug would send a reader to the wrong place, and a ticket
@@ -139,22 +144,58 @@ export async function ticket(request, env = {}, now = Date.now()) {
     });
   }
 
-  const window = await hit(db, {
-    bucket: `ticket.account:${account.account_id}`,
-    now,
-    windowMs: MINT_WINDOW_MS,
-    limit: MINT_LIMIT,
-  });
+  // §3, the daily byte budget. This is the only place a *durable* total can live
+  // — the relay's counters die with the process — so this is where the day's
+  // spend decides whether a new ticket exists. The ledger is read, never
+  // trusted to a variable: a total in an isolate's memory would reset on every
+  // deploy.
+  let ledger;
+  try {
+    ledger = await spent(db, account.account_id, now);
+  } catch {
+    // Fail closed. A ledger that cannot be read is not a ledger that says zero:
+    // issuing on an unreadable total is issuing without a budget, during exactly
+    // the incident that made the read fail.
+    return refuse(503, "quota_unavailable", "the daily usage ledger could not be read, so no ticket is issued (phase: issuance)");
+  }
+  if (ledger.bytes >= quota.dailyBytes) {
+    return refuse(
+      429,
+      "quota_exhausted",
+      `this account has carried ${ledger.bytes} of the ${quota.name} class's ${quota.dailyBytes} bytes for today, so no ticket is issued (phase: issuance)`,
+      { "retry-after": String(Math.max(1, Math.ceil((dayStart(now) + DAY_MS - now) / 1000))) },
+    );
+  }
+
+  // §3, three tickets an hour. In D1 rather than in this isolate's memory, so the
+  // fourth request is refused by the deployment and not by whichever isolate
+  // happened to see the first three.
+  let window;
+  try {
+    window = await hit(db, {
+      bucket: `ticket.account:${account.account_id}`,
+      now,
+      windowMs: TICKET_WINDOW_MS,
+      limit: quota.ticketsPerHour,
+    });
+  } catch {
+    return refuse(503, "quota_unavailable", "the ticket counter could not be read, so no ticket is issued (phase: issuance)");
+  }
   if (!window.allowed) {
-    return refuse(429, "rate_limited", "too many tickets from this account", { "retry-after": String(window.retryAfter) });
+    return refuse(
+      429,
+      "ticket_rate_limited",
+      `${quota.ticketsPerHour} tickets an hour for the ${quota.name} class, so no ticket is issued (phase: issuance)`,
+      { "retry-after": String(window.retryAfter) },
+    );
   }
 
   const expires = Math.floor(now / 1000) + TTL_SECONDS;
-  const value = await mint(secret, { kid, account: account.account_id, quotaClass, expires });
+  const value = await mint(secret, { kid, account: account.account_id, quotaClass: quota.name, expires });
   return answer(200, {
     ticket: value,
     account: account.account_id,
-    quota_class: quotaClass,
+    quota_class: quota.name,
     expires_unix: expires,
     ttl_seconds: TTL_SECONDS,
     minted: true,

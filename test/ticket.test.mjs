@@ -28,11 +28,16 @@ import { accountForEmail, markVerified, recordTerms, suspend } from "../worker/a
 import { database } from "../worker/db.js";
 import { base64url } from "../worker/digest.js";
 import * as session from "../worker/session.js";
-import { MINT_LIMIT, TTL_SECONDS, config, mint, ticket } from "../worker/ticket.js";
+import { CLASSES, TICKET_WINDOW_MS, dayStart } from "../worker/quota.js";
+import { TTL_SECONDS, config, mint, ticket } from "../worker/ticket.js";
+import { record } from "../worker/usage.js";
 import { d1 } from "./helpers/d1.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SCHEMA = readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8");
+const SCHEMA =
+  readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8") +
+  "\n" +
+  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8");
 const SECRET = "a shared test vector key, 32 bytes!";
 const SESSION_KEY = "a session key that is comfortably over 32 bytes";
 const T0 = 1_800_000_000_000;
@@ -202,25 +207,103 @@ test("three tickets an hour per account, counted in the database and not this is
   const { db, env } = harness();
   const account = await verified(db);
   const cookie = await cookieFor(account);
-  for (let n = 0; n < MINT_LIMIT; n += 1) {
-    assert.equal((await ticket(POST(cookie), env, T0 + n)).status, 200, `mint ${n + 1} of ${MINT_LIMIT}`);
+  const LIMIT = CLASSES.free.ticketsPerHour;
+  for (let n = 0; n < LIMIT; n += 1) {
+    assert.equal((await ticket(POST(cookie), env, T0 + n)).status, 200, `mint ${n + 1} of ${LIMIT}`);
   }
   const refused = await ticket(POST(cookie), env, T0 + 1000);
   assert.equal(refused.status, 429);
   assert.equal(refused.headers.get("retry-after"), "3599", "the rest of the hour window, to the second");
-  assert.equal((await refused.json()).reason, "rate_limited");
+  assert.equal((await refused.json()).reason, "ticket_rate_limited", "refused by name, at issuance");
 
   // The count is a row, not a variable: a fresh isolate — a new call with no
   // module state in between — reads the same three.
   const [counter] = await db.all("SELECT count FROM counters WHERE bucket = ?", [`ticket.account:${account.account_id}`]);
-  assert.equal(counter.count, MINT_LIMIT + 1, "refused attempts count too, so a flood cannot slide its own window");
+  assert.equal(counter.count, LIMIT + 1, "refused attempts count too, so a flood cannot slide its own window");
 
   // Another account has its own budget from the same connection.
   const other = await verified(db, { email: "other@example.com" });
   assert.equal((await ticket(POST(await cookieFor(other)), env, T0 + 1000)).status, 200);
 
   // And the window is an hour: the same account mints again once it has passed.
-  assert.equal((await ticket(POST(cookie), env, T0 + 3_600_000)).status, 200);
+  assert.equal((await ticket(POST(cookie), env, T0 + TICKET_WINDOW_MS)).status, 200);
+});
+
+test("a day's ledger at the class budget refuses the next ticket by name, and one byte under still mints", async () => {
+  const { db, env } = harness();
+  const account = await verified(db);
+  const cookie = await cookieFor(account);
+  const day = T0;
+  const end = Math.floor(T0 / 1000);
+  const budget = CLASSES.free.dailyBytes;
+
+  // One byte short of the budget: a ticket is still minted, so the refusal below
+  // is about the ledger and not about the account.
+  await record(db, {
+    accountId: account.account_id,
+    bytesIn: budget - 1,
+    bytesOut: 0,
+    connects: 1,
+    refusals: 0,
+    windowStart: end - 60,
+    windowEnd: end,
+    now: day,
+  });
+  assert.equal((await ticket(POST(cookie), env, day)).status, 200);
+
+  // The second direction counts too: a download walks around a budget that only
+  // counted uploads.
+  await record(db, {
+    accountId: account.account_id,
+    bytesIn: 0,
+    bytesOut: 1,
+    connects: 1,
+    refusals: 0,
+    windowStart: end,
+    windowEnd: end + 60,
+    now: day,
+  });
+  const refused = await ticket(POST(cookie), env, day + 1);
+  assert.equal(refused.status, 429);
+  const body = await refused.json();
+  assert.equal(body.reason, "quota_exhausted");
+  assert.equal(body.minted, false);
+  assert.match(body.error, /phase: issuance/);
+  assert.equal(/\bfree\b/.test(body.error), true, "the refusal names the class whose budget it is");
+  // Not a destination, not a host: the front has never seen one and must not
+  // imply it has.
+  assert.equal(/[a-z]+\.[a-z]{2,}/.test(body.error), false, "a refusal names no destination");
+  assert.equal(refused.headers.get("retry-after"), String(Math.ceil((dayStart(day) + 86_400_000 - day - 1) / 1000)));
+
+  // Tomorrow is a fresh ledger, and the same account mints again.
+  assert.equal((await ticket(POST(cookie), env, dayStart(day) + 86_400_000)).status, 200);
+});
+
+test("an unreadable ledger refuses rather than mints: a quota that fails open is not a quota", async () => {
+  const { db, env } = harness();
+  const account = await verified(db);
+  const cookie = await cookieFor(account);
+
+  // A database whose ledger read throws, and whose counter would happily answer:
+  // the only correct behaviour is no ticket.
+  const broken = {
+    ...env,
+    DB: {
+      prepare(sql) {
+        if (/FROM usage_ledger/.test(sql)) throw new Error("D1 unavailable");
+        return env.DB.prepare(sql);
+      },
+    },
+  };
+  const refused = await ticket(POST(cookie), broken, T0);
+  assert.equal(refused.status, 503);
+  const body = await refused.json();
+  assert.equal(body.reason, "quota_unavailable");
+  assert.equal(body.minted, false);
+  assert.match(body.error, /phase: issuance/);
+
+  // Control: the same call against a working database mints.
+  assert.equal((await ticket(POST(cookie), env, T0)).status, 200);
 });
 
 test("only a POST mints", async () => {

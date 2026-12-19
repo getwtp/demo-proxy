@@ -104,11 +104,17 @@ ABUSE_EMAIL = "${ABUSE_EMAIL}"
 `,
   );
 
-  const migrate = wrangler(["d1", "execute", "wayfarer-accounts", "--local", "-c", CONFIG, "--file", "migrations/0001_accounts.sql"]);
-  if (migrate.status !== 0) throw new Error(`migration failed: ${migrate.stderr?.trim()}`);
+  for (const migration of ["0001_accounts.sql", "0002_usage.sql"]) {
+    const applied = wrangler(["d1", "execute", "wayfarer-accounts", "--local", "-c", CONFIG, "--file", `migrations/${migration}`]);
+    if (applied.status !== 0) throw new Error(`migration ${migration} failed: ${applied.stderr?.trim()}`);
+  }
   const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
   const names = tables.at(-1).results.map((row) => row.name);
-  check("the migration creates the three tables", ["accounts", "counters", "sign_in_links"].every((name) => names.includes(name)), names.join(","));
+  check(
+    "the migrations create the five tables",
+    ["accounts", "counters", "sign_in_links", "usage_ledger", "usage_windows"].every((name) => names.includes(name)),
+    names.join(","),
+  );
 
   const server = spawn(
     process.execPath,

@@ -12,7 +12,9 @@ import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
 import { accounts as accountRoutes, state as accountState } from "./signin.js";
 import { state as mailState } from "./mail.js";
+import { published as quotas } from "./quota.js";
 import { TTL_SECONDS, config, ticket } from "./ticket.js";
+import { usage } from "./usage.js";
 import { version as termsVersion } from "./terms.js";
 import { LIMITS } from "./wire.js";
 
@@ -65,6 +67,14 @@ export default {
       return ticket(request, env);
     }
 
+    // The relay's signed 60 s usage rollup (accounts-and-quotas.md §3). It is
+    // the one route here that a machine calls: the relay posts what it carried,
+    // signed with the ticket key, and this folds it into the daily ledger the
+    // mint reads. An unsigned post is refused by name.
+    if (url.pathname === "/api/usage") {
+      return usage(request, env);
+    }
+
     // Accounts, sign-in and the terms record (accounts-and-quotas.md §2). These
     // are the only pages this Worker renders rather than serves, because they
     // carry what the deployment is configured with.
@@ -108,6 +118,11 @@ export default {
           // refuses an unknown one silently: a mismatch between the two sides is
           // invisible in a refusal, so the card on each side has to agree.
           ticket: { configured: config(env).secret !== "", kid: config(env).kid, ttlSeconds: TTL_SECONDS },
+          // §3: the class budgets this Worker enforces at issuance, published
+          // from the same table the gate reads (`worker/quota.js`). One value,
+          // published and used — a card that quoted a budget from anywhere else
+          // would be a number that drifts from the one refusing tickets.
+          quota: quotas(env),
           // Whether a person can actually sign in here: the database, the
           // secrets it needs and the mail transport. A deployment that answers 503
           // on /signin says which half is missing here rather than looking like a
