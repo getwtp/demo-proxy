@@ -26,7 +26,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { bindsD1, classProblems, postureProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
+import { bindsD1, classProblems, postureProblems, retentionProblems, sameRelay, varsFromToml } from "./deploy-config.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STAMP = path.join(ROOT, "worker", "build-stamp.js");
@@ -130,7 +130,12 @@ async function inspect(origin, expectSha, expectRelay, expectVars, expectD1, rel
       if (answer.status !== 200) {
         problems.push(`GET ${relayCard} answered ${answer.status}, so the relay's classes cannot be compared with this Worker's`);
       } else if (info) {
-        problems.push(...classProblems(info, JSON.parse(answer.body)));
+        const card = JSON.parse(answer.body);
+        problems.push(...classProblems(info, card));
+        // §5: the terms page's "for 30 days" is this Worker's copy of the
+        // relay's window, and a copy is a promise only while it equals the
+        // number the relay's pruner deletes at.
+        problems.push(...retentionProblems(info, card));
       }
     } catch (error) {
       problems.push(`GET ${relayCard} failed: ${error?.message ?? error}`);
@@ -189,7 +194,10 @@ async function main() {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       console.log(`live  ${origin} is build ${expectSha}`);
       console.log(`      relay ${expectRelay}, /version, /sw.js and /api/info agree, tree clean`);
-      if (relayCard !== "") console.log(`      class table equal to the relay card at ${relayCard}`);
+      if (relayCard !== "") {
+        console.log(`      class table equal to the relay card at ${relayCard}`);
+        console.log("      retention equal to the relay's own pruner");
+      }
       console.log(`      matched on attempt ${attempt} of ${attempts} in ${seconds} s`);
       return 0;
     }

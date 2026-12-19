@@ -114,7 +114,7 @@ ABUSE_EMAIL = "${ABUSE_EMAIL}"
 `,
   );
 
-  for (const migration of ["0001_accounts.sql", "0002_usage.sql"]) {
+  for (const migration of ["0001_accounts.sql", "0002_usage.sql", "0003_close.sql"]) {
     const applied = wrangler(["d1", "execute", "wayfarer-accounts", "--local", "-c", CONFIG, "--file", `migrations/${migration}`]);
     if (applied.status !== 0) throw new Error(`migration ${migration} failed: ${applied.stderr?.trim()}`);
   }

@@ -22,7 +22,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { accountForEmail, markVerified, recordTerms, suspend, suspendedAccounts } from "../worker/accounts.js";
+import { accountForEmail, markVerified, recordTerms, refusedAccounts, suspend } from "../worker/accounts.js";
+import { closeAccount } from "../worker/retention.js";
 import { database } from "../worker/db.js";
 import { MAX_AHEAD_S, SIGNATURE_HEADER, denyList, signedText } from "../worker/deny.js";
 import * as sessionModule from "../worker/session.js";
@@ -33,7 +34,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA =
   readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8") +
   "\n" +
-  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8");
+  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8") +
+  readFileSync(path.join(ROOT, "migrations", "0003_close.sql"), "utf8");
 const SECRET = "a shared test vector key, 32 bytes!";
 const SESSION_KEY = "a session key that is comfortably over 32 bytes";
 const T0 = 1_800_000_000_000;
@@ -171,6 +173,21 @@ test("a suspended account can still sign in, and is told why nothing works", asy
   // before the suspension stops working too.
   const listed = (await (await call(env)).text()).trim().split("\n");
   assert.deepEqual(listed, [account.account_id]);
-  const suspended = await suspendedAccounts(db);
-  assert.deepEqual(suspended.map((row) => row.account_id), [account.account_id]);
+  const listedAccounts = await refusedAccounts(db);
+  assert.deepEqual(listedAccounts.map((row) => row.account_id), [account.account_id]);
+
+  // §5: a closed account is refused by the mint and named on the same list, so
+  // the relay stops admitting it too rather than waiting for its ticket to run
+  // out. It leaves that list only by being deleted after the grace window.
+  await db.run(`UPDATE accounts SET suspended_at = NULL WHERE account_id = ?`, [account.account_id]);
+  await closeAccount(db, { accountId: account.account_id, now: T0 + 1000 });
+  const closedMint = await ticket(
+    new Request("https://demo.example/ticket", { method: "POST", headers: { cookie: `${sessionModule.COOKIE}=${cookie}` } }),
+    env,
+    T0 + 2000,
+  );
+  assert.equal(closedMint.status, 403);
+  assert.equal((await closedMint.json()).reason, "account_closed");
+  const closedList = (await (await call(env)).text()).trim().split("\n");
+  assert.deepEqual(closedList, [account.account_id]);
 });

@@ -8,9 +8,17 @@
 // What the text has to be true about, from §5 of the design: the relay sees
 // destinations and byte counts, never page content, because TLS ends in the
 // browser. What it retains and for how long is stated here because a user is
-// entitled to read it before they accept, not in a changelog afterwards.
+// entitled to read it before they accept, not in a changelog afterwards — and
+// the numbers come from `worker/retention.js`, so the page cannot promise a
+// window the code does not keep.
 
-export const DEFAULT_VERSION = "1";
+import { ACCOUNT_GRACE_DAYS, USAGE_LINE_DAYS } from "./retention.js";
+
+/** Version 2 adds the two retention sentences §5 requires, built from the
+ * numbers `worker/retention.js` enforces. Raising it is what makes an assent to
+ * the old text stop counting: the mint refuses an account whose accepted version
+ * is not this one, so nobody keeps a ticket under terms they never read. */
+export const DEFAULT_VERSION = "2";
 
 export function version(env) {
   const configured = String(env?.TERMS_VERSION ?? "").trim();
@@ -47,11 +55,16 @@ export const PARAGRAPHS = [
     "session it holds ends within ten minutes.",
   ],
   [
-    "What is kept: your address, the date your address was proved, the version of",
-    "these terms you accepted with its date and a keyed hash of the address you",
-    "accepted it from, for the life of the account plus 30 days. Sign-in links are",
-    "kept as hashes for seven days past their expiry. The relay keeps a line per",
-    "connection — destination, byte counts, result — for 30 days.",
+    "The relay keeps one line for each connection — the account, the destination,",
+    `the bytes carried in each direction and whether the connection was refused — for ${USAGE_LINE_DAYS} days.`,
+    "It keeps no page content, because TLS ends in your browser and it has none to keep.",
+  ],
+  [
+    "This site keeps your address, the date it was proved, the version of these",
+    "terms you accepted with its date and a keyed hash of the address you accepted",
+    `it from, and a daily total of bytes: for as long as your account exists, and for ${ACCOUNT_GRACE_DAYS} days after you close it,`,
+    "after which they are deleted rather than archived. Sign-in links are kept as",
+    "hashes for seven days past their expiry, and then deleted.",
   ],
 ];
 

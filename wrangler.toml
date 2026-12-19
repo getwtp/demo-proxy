@@ -25,6 +25,13 @@ binding = "ASSETS"
 [observability]
 enabled = true
 
+# §5: the sweep that deletes a closed account's record once its grace window is
+# over (`worker/retention.js`). One cron, daily, and the only scheduled work this
+# Worker does — the retention has to be a deletion code performs rather than a
+# sentence the terms page repeats. Cloudflare's free plan includes cron triggers.
+[triggers]
+crons = ["17 4 * * *"]
+
 [vars]
 # The relay the shell and the service worker talk to by default. `build.mjs`
 # reads it from this file and bakes it into the bundle, so it is the
@@ -51,7 +58,7 @@ TICKET_CLASS = "free"
 # account's accepted version against this one and refuses a mismatch, so raising
 # it here is what makes every account accept the new text before it can mint
 # again. It is a var and not a secret: it is public, it is on the page.
-TERMS_VERSION = "1"
+TERMS_VERSION = "2"
 
 # Where an abuse report goes. It is a var and not a secret, and it is not
 # internal: the relay's policy card already publishes it as its operator's

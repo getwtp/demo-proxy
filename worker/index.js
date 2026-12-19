@@ -8,12 +8,15 @@
 
 import { connect } from "cloudflare:sockets";
 
+import { database } from "./db.js";
+
 import { BUILD } from "./build-stamp.js";
 import { Relay } from "./relay.js";
 import { denyList } from "./deny.js";
 import { accounts as accountRoutes, state as accountState } from "./signin.js";
 import { state as mailState } from "./mail.js";
 import { published as quotas } from "./quota.js";
+import { published as retention, sweep } from "./retention.js";
 import { TTL_SECONDS, config, ticket } from "./ticket.js";
 import { usage } from "./usage.js";
 import { version as termsVersion } from "./terms.js";
@@ -92,7 +95,8 @@ export default {
       url.pathname === "/signin" ||
       url.pathname.startsWith("/signin/") ||
       url.pathname === "/terms" ||
-      url.pathname === "/signout"
+      url.pathname === "/signout" ||
+      url.pathname === "/close"
     ) {
       return accountRoutes(request, env, url);
     }
@@ -137,6 +141,12 @@ export default {
           // secrets it needs and the mail transport. A deployment that answers 503
           // on /signin says which half is missing here rather than looking like a
           // broken page.
+          // §5: what this deployment keeps and for how long, from the one copy
+          // of those numbers (`worker/retention.js`). `usage_line_days` is the
+          // relay's window, published here so `scripts/verify-deploy.mjs
+          // --relay-card` can fail a deploy whose page and relay disagree;
+          // `account_grace_days` is this Worker's, and `sweep()` deletes at it.
+          retention: published(),
           accounts: {
             configured: accountState(env).ready,
             missing: accountState(env).missing ?? null,
@@ -183,6 +193,24 @@ export default {
       });
     }
     return served;
+  },
+
+  // §5: the retention the terms page promises, executed. A closed account's
+  // record is deleted `ACCOUNT_GRACE_DAYS` after it was closed; this is the cron
+  // that does it (`[triggers] crons` in `wrangler.toml`), and it is deliberately
+  // the only thing on a schedule: a sweep that ran on a request would let a
+  // quiet deployment keep a record forever.
+  async scheduled(controller, env) {
+    const db = database(env);
+    if (!db) {
+      console.log("retention: no D1 binding, nothing swept");
+      return;
+    }
+    const now = Number(controller?.scheduledTime ?? Date.now());
+    const gone = await sweep(db, now);
+    // One line, counts only: an id here would be a record of who was deleted in
+    // a log kept longer than the account was.
+    console.log(`retention: swept ${JSON.stringify(gone)}`);
   },
 };
 

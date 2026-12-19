@@ -28,7 +28,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA =
   readFileSync(path.join(ROOT, "migrations", "0001_accounts.sql"), "utf8") +
   "\n" +
-  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8");
+  readFileSync(path.join(ROOT, "migrations", "0002_usage.sql"), "utf8") +
+  readFileSync(path.join(ROOT, "migrations", "0003_close.sql"), "utf8");
 
 const SECRET = "a shared test vector key, 32 bytes!";
 const SESSION_KEY = "a session key that is comfortably over 32 bytes";

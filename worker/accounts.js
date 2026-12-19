@@ -24,7 +24,7 @@ export function normaliseEmail(value) {
 }
 
 const COLUMNS =
-  "account_id, email, email_verified_at, terms_version, terms_accepted_at, terms_ip_hash, suspended_at, created_at, last_signin_at";
+  "account_id, email, email_verified_at, terms_version, terms_accepted_at, terms_ip_hash, suspended_at, deleted_at, created_at, last_signin_at";
 
 /**
  * The account for `email`, created unverified if this is the first sign-in
@@ -83,13 +83,19 @@ export async function suspend(db, { accountId, email, now, suspended = true }) {
   return db.run(`UPDATE accounts SET suspended_at = ? WHERE email = ?`, [when, email]);
 }
 
-/** Every suspended account, by id and address, in one read: the account deny
- * list the relay consumes (accounts-and-quotas.md §4). It is derived from the
- * same field `worker/ticket.js` refuses on, so the list cannot disagree with the
- * mint about who is suspended. */
-export async function suspendedAccounts(db) {
+/** Every account this deployment refuses, in one read: the deny list the relay
+ * consumes (accounts-and-quotas.md §4). It is derived from the same fields
+ * `worker/ticket.js` refuses on — `suspended_at` and, since §5, `deleted_at` —
+ * so the list cannot disagree with the mint about who may not have a ticket.
+ *
+ * A closed account is on it for the grace window `worker/retention.js` names:
+ * after that the row is gone and it is on no list at all, which is what
+ * "deleted" has to mean. */
+export async function refusedAccounts(db) {
   return db.all(
-    `SELECT account_id, email, suspended_at FROM accounts WHERE suspended_at IS NOT NULL ORDER BY account_id`,
+    `SELECT account_id, email, suspended_at, deleted_at FROM accounts
+     WHERE suspended_at IS NOT NULL OR deleted_at IS NOT NULL
+     ORDER BY account_id`,
   );
 }
 
