@@ -58,6 +58,7 @@ what the deployment actually did.
 | `npm test` | the wire tests and the browser gate | loopback only | locally, the same thing CI runs |
 | `npm run test:sweep` | the 20-check sweep against **seven real public origins** and a real dead one | the public internet | before a release, by hand |
 | `npm run test:series` | the same seven origins, **N iterations with a fresh browser each**, against a deployment that is already up: passes, and a block stops the series at the iteration and the page it died on | the public internet | after a deploy, by hand |
+| `npm run test:block` | **the shipped worker without the browser**: this repository's own `client/` under a service-worker shim in Node, the pinned `wtp.wasm`/`wtls.wasm`/`rewriter.wasm`, a real WebSocket to the live relay — every ABI call is written to shared memory before it is entered, so a call that never returns is named by the driver's thread after the worker's thread has stopped | the live relay and public origins | by hand, when a block is reported |
 | `npm run dev` | `wrangler dev` on 8787, for looking at it | as you use it | when you are working on it |
 
 The browser gate is deterministic because it never leaves the machine: `test/fixtures.mjs` serves the
@@ -82,6 +83,8 @@ can change shape between runs. What it asserts, all of it things a stranger woul
   Disconnect leaves the new destination's badge and log alone: the superseded session's ending is
   dropped, while a switch to a port the relay refuses still shows the relay's own sentence;
 - no uncaught exception in the shell.
+
+**The block harness.** `npm run test:block` exists for one defect: a worker whose JS thread stops inside the translator and never answers again, so the page never loads. A blocked browser thread cannot be paused, evaluated or asked anything, which leaves the browser able to observe the block but not to name it. Here the same `client/sw.js` and `client/wtp.js` run in Node under a `ServiceWorkerGlobalScope` shim — `self`, `clients.matchAll`, `skipWaiting`, a `fetch` that serves `/wasm/*.wasm` from `public/wasm/`, a `WebSocket` that logs every carrier message in and out — against the same relay the deployment uses. `client/wtp.js`'s own crumbs instrument (the one it enables with `?crumbs=1`) writes every ABI call's name into shared memory **before** the call is entered, so the driver can still read the last call when the worker's thread has stopped: a stall of its liveness counter is the block, and the record it writes names the call, the loop's counters and every frame that led there. It checks its wasm against `wasm-pins.json` and refuses anything else, so it drives the bytes this commit would deploy. It is not a browser and does not claim a block rate; `reports/WAYF-172.md` in the Captain's artifacts names what it does not model.
 
 **Recorded wall time.** 44 checks, green. On the development machine (Windows, Chrome headless) the
 run takes **14 s** with the `wrangler dev` boot included. In Actions the job
