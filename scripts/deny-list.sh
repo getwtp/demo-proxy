@@ -9,7 +9,7 @@
 # The key never travels: only the HMAC does.
 #
 #   ./scripts/deny-list.sh --key /etc/posthouse/ticket.key -o /etc/posthouse/deny.txt
-#   ./scripts/deny-list.sh --key … -o … --url https://demo.vaultless.dev --kid k1
+#   ./scripts/deny-list.sh --key … -o … --url https://demo.vaultless.dev --kid k1 --mode 0640
 #
 # The write is a rename over the old file, so the relay's `stat` sees one change
 # and never a half-written list.
@@ -20,6 +20,10 @@ KEY=/etc/posthouse/ticket.key
 KID=k1
 URL=https://demo.vaultless.dev
 OUT=/etc/posthouse/deny.txt
+# The list names the accounts this deployment has suspended, so it is not for
+# every account on the box to read. 0640 by default: owner and group only, and
+# the group is the unit's to set.
+MODE=0640
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +31,7 @@ while [ $# -gt 0 ]; do
     --kid) KID=$2; shift 2 ;;
     --url) URL=$2; shift 2 ;;
     --out|-o) OUT=$2; shift 2 ;;
+    --mode) MODE=$2; shift 2 ;;
     -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "deny-list.sh: unknown argument $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -64,7 +69,7 @@ sed -e '/^[[:space:]]*$/d' -e '/^#/d' "$tmp" | grep -v -E '^[A-Za-z0-9_-]{1,64}$
   exit 1
 }
 
-chmod 0644 "$tmp"
+chmod "$MODE" "$tmp"
 mv "$tmp" "$OUT"
 trap - EXIT
 printf 'deny-list.sh: wrote %s (%s accounts)\n' "$OUT" "$(sed -e '/^[[:space:]]*$/d' -e '/^#/d' "$OUT" | wc -l | tr -d ' ')"
