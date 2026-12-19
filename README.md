@@ -559,6 +559,7 @@ record of which terms were accepted and when, and one field that suspends.
 | `GET /terms` | The terms in force, with the version the mint will check. |
 | `POST /terms` | Records acceptance of the version the page showed, with a keyed hash of the address it came from. |
 | `POST /signout` | Clears the cookie. |
+| `GET /deny-list?exp=…` | The suspended account ids the relay reads, signed with the ticket key. Operator only. |
 
 The session cookie (`wf_account`) is a signed statement of *which account this browser proved* —
 `HttpOnly`, `Secure`, `SameSite=Lax`, 30 days — and it deliberately carries nothing else. Every route
@@ -601,11 +602,58 @@ you lose is an account you lose, and the sign-in page says so. A link is single-
 both win), lasts one hour, and is bound to the address it was sent to. Issuing a link **revokes the
 previous one**, because two live links is a replay window.
 
-**Suspension** is one field and one action. There is no admin UI this round:
+**Suspension** is one field and one action, and there is no admin UI this round. The operator
+commands are these three, and nothing else changes:
 
 ```sh
+# suspend: issuance refuses from the next request, by name (403 account_suspended)
 npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts SET suspended_at = unixepoch() * 1000 WHERE email = 'someone@example.com'"
+
+# write the list the relay reads, from the relay host, with the key it already holds
+./scripts/deny-list.sh --key /etc/posthouse/ticket.key --out /etc/posthouse/deny.txt
+
+# lift: clear the field and rewrite the list, with no deploy and no relay restart
+npx wrangler d1 execute wayfarer-accounts --remote   --command "UPDATE accounts SET suspended_at = NULL WHERE email = 'someone@example.com'"
+./scripts/deny-list.sh --key /etc/posthouse/ticket.key --out /etc/posthouse/deny.txt
 ```
+
+A suspended account can still **sign in**, and lands on a page that says it is suspended and names the
+abuse address: the door that closes is the ticket, not the mailbox, and a person whose proxy stopped
+working is owed the reason. The cookie is set either way — what refuses is the row, so lifting the
+suspension does not also need the browser to sign in again.
+
+Suspension is two halves of one decision (accounts-and-quotas §4): the mint refuses to issue, and the
+relay refuses to admit a ticket minted a moment before it. The relay gets its list from this Worker —
+see below — so there is one source of truth and no second list to drift from it.
+
+### Revocation: `GET /deny-list`
+
+`GET /deny-list?exp=<unix>` answers the suspended account ids, one per line, sorted, which is exactly
+what `posthouse --deny-file` parses. It is signed with the ticket key both halves already hold, so
+there is no new secret and the list is not public:
+
+```sh
+# on the relay host; scripts/deny-list.sh does this and writes the file atomically
+exp=$(( $(date +%s) + 300 ))
+key=$(tr -d '\r\n' </etc/posthouse/ticket.key)
+sig=$(printf %s "deny.v1.k1.$exp" | openssl dgst -sha256 -hmac "$key" -binary \
+        | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+curl -fsS -H "x-wayfarer-signature: v1.k1.$sig" "https://demo.vaultless.dev/deny-list?exp=$exp"
+```
+
+- The signature is over `deny.v1.<kid>.<exp>`, the same shape as the relay's rollup signature and with a
+  purpose prefix of its own, so a signature made for a ticket or a rollup cannot be replayed here.
+- `exp` is good for five minutes either side of now: one fetch, one retry, and not a bearer token left
+  in a shell history.
+- Every refusal is named and carries no account: `401 unsigned`, `401 bad_signature`, `401 unknown_kid`,
+  `401 expired`, `401 bad_expiry`, `503 deny_not_configured`, `503 accounts_not_configured`, `405
+  method_not_allowed`. An unsigned request learns nothing, not even how many accounts are listed.
+- The list is derived from `accounts.suspended_at`, the same column the mint refuses on, so what this
+  route publishes and what `/ticket` refuses cannot disagree.
+- **A live session is not cut by a suspension.** The relay checks the list at admission, so a session
+  already carrying streams ends at its ticket's expiry or its session cap — never with its streams
+  dropped without a `RESET`. The relay half, including why the immediate kill is deliberately unbuilt,
+  is documented in `getwtp/posthouse`'s README under `--deny-file`.
 
 **Bindings.** Named here, values not: `DB` (D1, `migrations_dir = "migrations"`), and the secrets
 `TICKET_KEY`, `SESSION_KEY`, `IP_HASH_KEY`, `RESEND_API_KEY` and `MAIL_FROM`. Vars: `TICKET_KID`,

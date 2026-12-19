@@ -20,6 +20,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createHmac } from "node:crypto";
+
 import { sha256Hex } from "../worker/digest.js";
 import * as session from "../worker/session.js";
 
@@ -32,6 +34,7 @@ const SESSION_KEY = "a session key that is comfortably over 32 bytes";
 const IP_HASH_KEY = "an ip hash key, over sixteen bytes";
 const ADDRESS = "203.0.113.9";
 const ABUSE_EMAIL = "abuse@vaultless.dev";
+const TICKET_KEY = "a local-deployment ticket key, 32 bytes";
 
 const failures = [];
 function check(name, condition, detail = "") {
@@ -59,6 +62,13 @@ function d1(sql) {
   const text = result.stdout;
   const start = text.indexOf("[");
   return JSON.parse(text.slice(start));
+}
+
+/** The operator's HMAC, the way `scripts/deny-list.sh` makes it: base64url,
+ * unpadded, over `deny.v1.<kid>.<exp>` with the ticket key. */
+function sign(text) {
+  return createHmac("sha256", TICKET_KEY).update(text).digest("base64")
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function cookieHeader(value) {
@@ -95,7 +105,7 @@ migrations_dir = "../../../migrations"
 
 [vars]
 TERMS_VERSION = "1"
-TICKET_KEY = "a local-deployment ticket key, 32 bytes"
+TICKET_KEY = "${TICKET_KEY}"
 TICKET_KID = "k1"
 TICKET_CLASS = "free"
 SESSION_KEY = "${SESSION_KEY}"
@@ -239,6 +249,45 @@ ABUSE_EMAIL = "${ABUSE_EMAIL}"
     const suspended = await fetch(`${BASE}/ticket`, { method: "POST", headers: cookieHeader(cookie) });
     check("a suspended account is refused by name with the cookie it already holds",
       suspended.status === 403 && (await suspended.json()).reason === "account_suspended", `${suspended.status}`);
+
+    // §4: the same suspension, as the list the relay reads — over HTTP, from the
+    // runtime a deployment runs, signed with the key both halves hold.
+    const expires = Math.floor(Date.now() / 1000) + 60;
+    const signature = sign(`deny.v1.k1.${expires}`);
+    const dir = (headers) => fetch(`${BASE}/deny-list?exp=${expires}`, { headers });
+    const unsigned = await dir({});
+    check("the deny list refuses an unsigned request by name",
+      unsigned.status === 401 && (await unsigned.json()).reason === "unsigned", `${unsigned.status}`);
+    const listed = await dir({ "x-wayfarer-signature": `v1.k1.${signature}` });
+    const body = await listed.text();
+    check("and serves exactly the suspended account, one id per line",
+      listed.status === 200 && body === "acct_0011223344556677\n", `${listed.status} ${JSON.stringify(body)}`);
+    // The operator's command, not a re-implementation of it: `scripts/deny-list.sh`
+    // signs with the ticket key and writes the file `posthouse --deny-file`
+    // watches, so this is the one place the Worker's verifier and the operator's
+    // openssl signature meet over HTTP. Without openssl there is nothing to run.
+    const keyFile = path.join(WORK, "ticket.key");
+    const denyFile = path.join(WORK, "deny.txt");
+    writeFileSync(keyFile, TICKET_KEY);
+    const ran = spawnSync("sh", [
+      path.join(ROOT, "scripts", "deny-list.sh"),
+      "--url", BASE,
+      "--key", keyFile,
+      "--kid", "k1",
+      "--out", denyFile,
+    ], { encoding: "utf8" });
+    if (ran.error?.code === "ENOENT" || /openssl is required|curl is required/.test(ran.stderr ?? "")) {
+      check("SKIPPED: scripts/deny-list.sh needs sh, openssl and curl", true);
+    } else {
+      const wrote = readFileSync(denyFile, "utf8");
+      check("scripts/deny-list.sh wrote the suspended account to the file the relay reads",
+        ran.status === 0 && wrote === "acct_0011223344556677\n", `${ran.status} ${JSON.stringify(wrote)} ${ran.stderr}`);
+    }
+
+    d1("UPDATE accounts SET suspended_at = NULL WHERE account_id = 'acct_0011223344556677'");
+    const lifted = await dir({ "x-wayfarer-signature": `v1.k1.${signature}` });
+    check("lifting the suspension empties the list",
+      lifted.status === 200 && (await lifted.text()) === "", `${lifted.status}`);
   } finally {
     stop();
   }

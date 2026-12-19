@@ -13,6 +13,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { suspend } from "../worker/accounts.js";
+import { database } from "../worker/db.js";
 import { accounts, LIMITS } from "../worker/signin.js";
 import { keyedHex } from "../worker/digest.js";
 import * as mailer from "../worker/mail.js";
@@ -108,6 +110,37 @@ async function rows(db, sql, params = []) {
   const out = await db.prepare(sql).all(...params);
   return out.results;
 }
+
+test("a suspended account still signs in, and the page says why nothing works", async () => {
+  const { env, sent, db } = harness({ abuse: "abuse@example.com" });
+  await signIn(env, sent);
+  const [account] = await rows(db, "SELECT account_id FROM accounts");
+  await suspend(database(env), { accountId: account.account_id, now: T0 });
+
+  // The door that closes for a suspended account is the ticket, not the
+  // mailbox: a person whose proxy stopped working is owed the reason, and that
+  // only reaches them if signing in still works.
+  const asked = await call(env, "/signin", { method: "POST", body: form({ email: "person@example.com" }) }, T0 + 60_000);
+  assert.equal(asked.status, 200);
+  const token = linkFrom(sent.at(-1));
+  const spent = await call(env, `/signin/${token}`, { method: "POST" }, T0 + 61_000);
+  assert.equal(spent.status, 403);
+  const page = await spent.text();
+  assert.match(page, /This account is suspended/);
+  assert.match(page, /data-reason="account_suspended"/);
+  assert.match(page, /abuse@example\.com/, "the page names where to ask about it");
+  assert.ok(spent.headers.get("set-cookie"), "the cookie is set: the row refuses, not the browser");
+  // And the mint still refuses, so the page is not describing a state that has
+  // been quietly lifted.
+  const cookie = session.read(spent.headers.get("set-cookie"), session.COOKIE);
+  const refused = await ticket(
+    new Request("https://demo.example/ticket", { method: "POST", headers: { cookie: `${session.COOKIE}=${cookie}` } }),
+    env,
+    T0 + 62_000,
+  );
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json()).reason, "account_suspended");
+});
 
 test("one mail, one link, one use, then a cookie and the terms", async () => {
   const { env, sent, db } = harness();

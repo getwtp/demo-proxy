@@ -68,6 +68,30 @@ export function notice({ title, message, reason, status = 400, link = { href: "/
   );
 }
 
+/** The page a suspended account lands on after signing in (accounts-and-quotas.md
+ * §4). Sign-in still works for a suspended account on purpose: a person whose
+ * proxy stopped working is owed the reason, and "your account is suspended" is
+ * only useful if they can reach the page that says it. It carries the same
+ * `account_suspended` reason the JSON routes answer with, so a test and a reader
+ * see the same word. */
+export function suspended({ abuse, email = null, extra = {} }) {
+  const report = abuseParagraph(abuse);
+  return html(
+    document({
+      title: "This account is suspended",
+      body: `<h1>This account is suspended</h1>
+<p class="sub">${email ? `Signed in as ${escape(email)}.` : "This account cannot be used right now."}</p>
+<p class="notice">No new ticket is issued for this account, so the relay will not admit it. A session
+that is already running keeps working until its ticket expires, which is ten minutes at most.</p>
+${report ? `<p>${escape(report.join(" "))}</p>` : ""}
+<p class="reason">reason: <code data-reason="account_suspended">account_suspended</code></p>
+<nav><a href="/terms">What this service does, and what it keeps</a> &middot; <a href="/signin">Sign in to another account</a></nav>`,
+    }),
+    403,
+    extra,
+  );
+}
+
 export function signIn({ abuse, message = null, email = "" }) {
   const report = abuseParagraph(abuse);
   return html(
